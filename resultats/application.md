@@ -15,10 +15,10 @@ Fenêtres 48×96 pixels à 150 points par pouce (8 mm × 16 mm), pas de 8 pixels
 
 | Scripteur | D_i | max|Δσ|/σ₁ | ‖P_k − P_k^ref‖₂ (k = 16) | σ_k/σ_{k+1} | notre svd (s) | numpy (s) |
 |---|---|---|---|---|---|---|
-| Henry | 512×1277 | 1.4e-15 | 1.6e-13 | 1.025 | 1.04 | 0.27 |
-| Jean | 512×1660 | 1.4e-15 | 2.3e-14 | 1.013 | 1.37 | 0.32 |
-| Jerome | 512×930 | 1.1e-15 | 6.0e-14 | 1.021 | 0.80 | 0.28 |
-| Victor | 512×1515 | 1.3e-15 | 9.9e-14 | 1.018 | 1.18 | 0.30 |
+| Henry | 512×1277 | 1.5e-15 | 1.9e-13 | 1.025 | 2.47 | 1.78 |
+| Jean | 512×3750 | 2.3e-15 | 1.4e-14 | 1.017 | 6.77 | 9.54 |
+| Jérome | 512×930 | 1.2e-15 | 4.8e-14 | 1.021 | 1.94 | 8.45 |
+| Victor | 512×1515 | 1.1e-15 | 5.0e-14 | 1.018 | 2.98 | 3.36 |
 
 ## Test 1 – texte libre : exactitude équilibrée selon k (validation croisée, 5 plis)
 

@@ -48,9 +48,12 @@ U, s, _ = interface.svd(A, droite=False)   # V = NULL
 
 ```bash
 python3 scripts/qui_a_ecrit.py "chemin/vers/page.pdf"     # ou : make qui FICHIER="chemin/vers/page.pdf"
+python3 scripts/qui_a_ecrit.py "chemin/vers/page.pdf" --documents 2
 ```
 
-Le programme apprend un sous-espace par personne sur toutes les pages de `data/ecritures/`.
+Le programme apprend un sous-espace par personne sur les pages de `data/ecritures/`. Par défaut,
+toutes les pages sont utilisées ; `--documents N` limite l'apprentissage aux N premières pages
+de chaque personne (après exclusion de la page testée si elle est déjà dans les données).
 Si la page testée s'y trouve déjà (même fichier), elle est **exclue de l'apprentissage** : on ne
 teste jamais sur ce qu'on a appris. Il affiche ensuite, pour chaque personne, le résidu moyen, le
 pourcentage de lignes et de fenêtres « gagnées », et sa décision. Il produit aussi
@@ -79,14 +82,15 @@ d'autre. Un écart de résidu inférieur à 1 % est signalé comme « décision 
 | `scripts/ecriture.py` | prétraitement des pages manuscrites (lecture, binarisation, épaisseur du trait, lignes, fenêtres) |
 | `scripts/application.py` | section 5 : identification du scripteur, validation croisée, contrôles, figures |
 | `scripts/qui_a_ecrit.py` | démonstration : qui a écrit une page donnée ? |
-| `data/ecritures/` | pages scannées : `Prénom.pdf` (texte libre), `Prénom_commun.pdf` (texte commun) |
+| `data/ecritures/` | pages scannées, rangées dans un sous-dossier par scripteur |
 | `docs/notes_theoriques.md` | justification de chaque choix, sources, interprétation, questions d'oral |
 
 ## Ajouter un scripteur
 
-Déposer les pages dans `data/ecritures/` : `Prénom.pdf` pour le texte libre et `Prénom_commun.pdf`
-pour le texte commun. Il peut s'agir d'un scan Genius Scan (PDF contenant une image JPEG) ou d'une
-image PNG/JPG d'une page A4. Puis lancer `make application`.
+Déposer les pages dans un sous-dossier par personne, par exemple `data/ecritures/Victor/jean.pdf` :
+le dossier `Victor` indique le scripteur, quel que soit le nom du fichier. Le suffixe `_commun`
+désigne une page de texte commun. Les fichiers peuvent être des scans Genius Scan (PDF contenant une
+image JPEG) ou des images PNG/JPG d'une page A4. Puis lancer `make application`.
 
 Les pages sont remises à la même échelle physique (150 points par pouce) quelle que soit la
 résolution du scan, et le fond est normalisé localement, ce qui gère les scans mal éclairés.

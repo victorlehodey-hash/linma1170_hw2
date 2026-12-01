@@ -5,7 +5,8 @@ Usage (depuis le dossier linma1170_hw2, apres `make`) ; GUILLEMETS si le chemin 
     python3 scripts/qui_a_ecrit.py page.pdf --k 16 --sans-figure
 
 1. Apprentissage : un sous-espace SVD (k vecteurs singuliers a gauche, notre svd) par scripteur,
-   calcule sur toutes ses pages de data/ecritures/ (texte libre et texte commun).
+   calcule sur les pages de data/ecritures/ (texte libre et texte commun ; --documents limite
+   le nombre de pages utilisees par personne).
    Si la page testee se trouve elle-meme dans data/ecritures/ (meme contenu exact), elle est
    EXCLUE de l'apprentissage : on ne teste jamais sur ce qu'on a appris.
 2. Test : chaque fenetre de la page est attribuee au scripteur de plus petit residu de moindres
@@ -38,39 +39,55 @@ def fenetresNormees(image, ligne):
     return X / np.linalg.norm(X, axis=0), xs
 
 
-def apprendre(exclure, k):
-    """{prenom : base U_k} appris sur data/ecritures/, sans la page d'empreinte exclure."""
-    fenetres, pages, exclues, tous = {}, {}, [], set()
+def apprendre(exclure, k, documents=None):
+    """Bases U_k par personne, apprises sur un nombre optionnel de pages."""
+    candidats, exclues = {}, []
     for p, prenom, _ in E.pagesApprentissage(DONNEES):
-        tous.add(prenom)
-        if empreinte(p) == exclure:
-            exclues.append(p.name)
-            continue
-        image, lignes = E.pretraiter(p)
-        for l in lignes:
-            X, _ = fenetresNormees(image, l)
-            if X.shape[1] >= 5:
-                fenetres.setdefault(prenom, []).append(X)
-        pages.setdefault(prenom, []).append(p.name)
+        candidats.setdefault(prenom, []).append(p)
+
+    fenetres, pages = {}, {}
+    for prenom, fichiers in candidats.items():
+        selection = []
+        for p in fichiers:
+            if empreinte(p) == exclure:
+                exclues.append(p.name)
+            else:
+                selection.append(p)
+        if documents is not None:
+            selection = selection[:documents]
+        pages[prenom] = []
+        for p in selection:
+            image, lignes = E.pretraiter(p)
+            for l in lignes:
+                X, _ = fenetresNormees(image, l)
+                if X.shape[1] >= 5:
+                    fenetres.setdefault(prenom, []).append(X)
+            pages[prenom].append(p.name)
+
     noms = sorted(fenetres)
     bases = {w: base(np.hstack(fenetres[w]), k) for w in noms}
-    return noms, bases, pages, exclues, sorted(tous - set(noms))
+    return noms, bases, pages, exclues, sorted(set(candidats) - set(noms))
 
 
 def main():
     parser = argparse.ArgumentParser(description="Qui a écrit cette page ?")
     parser.add_argument("fichier", help="page à tester (PDF Genius Scan, PNG ou JPG d'une page A4)")
     parser.add_argument("--k", type=int, default=K_RETENU, help=f"vecteurs singuliers par scripteur (défaut {K_RETENU})")
+    parser.add_argument("--documents", type=int, metavar="N",
+                        help="nombre maximal de pages d'apprentissage par personne (défaut : toutes)")
     parser.add_argument("--sans-figure", action="store_true", help="ne pas produire la figure")
     args = parser.parse_args()
+    if args.documents is not None and args.documents < 1:
+        parser.error("--documents doit être supérieur ou égal à 1")
     cible = Path(args.fichier)
     if not cible.exists():
         sys.exit(f"Fichier introuvable : {cible}")
 
-    print(f"Apprentissage (k = {args.k}) :")
-    noms, bases, pages, exclues, sans = apprendre(empreinte(cible), args.k)
+    limite = "toutes les pages" if args.documents is None else f"au plus {args.documents} page(s) par personne"
+    print(f"Apprentissage (k = {args.k}, {limite}) :")
+    noms, bases, pages, exclues, sans = apprendre(empreinte(cible), args.k, args.documents)
     for w in noms:
-        print(f"  {w:10s} sur {', '.join(pages[w])}")
+        print(f"  {w:10s} {len(pages[w])} document(s) : {', '.join(pages[w])}")
     for e in exclues:
         print(f"  (page exclue de l'apprentissage car c'est la page testée : {e})")
     if sans:

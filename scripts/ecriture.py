@@ -234,30 +234,26 @@ def fenetres(image, ligne, hauteur=48, largeur=96, pas=8, encreMin=0.04, reducti
 EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg")
 
 
-def identifierPage(chemin):
-    """(prenom, session) pour Prenom.pdf (session "libre") ou Prenom_commun.pdf (session
-    "commun") ; None si le nom ne suit pas cette regle (la page est alors ignoree)."""
-    chemin = Path(chemin)
-    if chemin.suffix.lower() not in EXTENSIONS:
-        return None
-    prenom, _, session = chemin.stem.partition("_")
-    if not prenom.isalpha() or session not in ("", "commun"):
-        return None
-    return prenom, session or "libre"
-
-
 def pagesApprentissage(dossier):
-    """Pages d'apprentissage du dossier, triees : [(chemin, prenom, session)].
-    Les fichiers mal nommes sont signales et ignores."""
+    """Pages d'apprentissage triees : [(chemin, prenom, session)].
+
+    Chaque sous-dossier represente une personne ; le nom du fichier n'influence
+    pas son attribution. Le suffixe _commun indique la session commune.
+    """
     pages = []
     for p in sorted(Path(dossier).iterdir()):
-        if p.name.startswith(".") or p.suffix.lower() not in EXTENSIONS:
+        if p.name.startswith("."):
             continue
-        ident = identifierPage(p)
-        if ident is None:
-            print(f"  (ignore : {p.name} -- nom attendu Prenom.pdf ou Prenom_commun.pdf)")
+        if not p.is_dir():
+            if p.is_file() and p.suffix.lower() in EXTENSIONS:
+                print(f"  (ignore : {p.name} -- placer la page dans un sous-dossier par personne)")
             continue
-        pages.append((p, *ident))
+        prenom = p.name
+        for fichier in sorted(p.iterdir()):
+            if (fichier.is_file() and not fichier.name.startswith(".")
+                    and fichier.suffix.lower() in EXTENSIONS):
+                session = "commun" if fichier.stem.lower().endswith("_commun") else "libre"
+                pages.append((fichier, prenom, session))
     return pages
 
 

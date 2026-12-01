@@ -58,7 +58,7 @@ application: $(LIBSVD)
 	python3 scripts/application.py
 
 # Qui a ecrit cette page ?   make qui FICHIER="chemin/vers/page.pdf"
-qui: $(LIBSVD)
+qui: $(LIBSVD) 
 	python3 scripts/qui_a_ecrit.py "$(FICHIER)"
 
 clean:

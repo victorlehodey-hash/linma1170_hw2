@@ -11,8 +11,8 @@ du chiffre au scripteur :
         r_i(y) = min_x ||U_i,k x - y||^2 = ||y||^2 - ||U_i,k^T y||^2 ;
     un segment de texte est attribue au plus petit residu moyen de ses fenetres.
 
-Donnees : data/ecritures/<Prenom>.pdf (texte libre) et <Prenom>_commun.pdf (meme texte recopie
-par tous). Trois tests, du plus facile au plus exigeant :
+Donnees : sous-dossiers par personne contenant ses pages (suffixe _commun pour le texte recopie
+par tous). Le nom des fichiers n'influence pas l'attribution du scripteur. Trois tests, du plus facile au plus exigeant :
   1. texte libre, validation croisee par lignes (5 plis : une ligne n'est jamais a la fois en
      apprentissage et en test) ;
   2. texte commun, validation croisee par lignes : le contenu est identique pour tous, il ne peut
@@ -62,7 +62,7 @@ def longueurCm(g):
 # ---------------------------------------------------------------------------
 def charger(normaliser=True):
     """{session : {prenom : [matrice 512 x n_l des fenetres de la ligne l, ...]}}, colonnes
-    normees ; session = "libre" pour <Prenom>.pdf, "commun" pour <Prenom>_commun.pdf."""
+    normees ; les pages d'une meme personne et session sont rassemblees."""
     donnees = {}
     for p, prenom, session in E.pagesApprentissage(DONNEES):
         image, lignes = E.pretraiter(p, normaliser)
@@ -71,7 +71,7 @@ def charger(normaliser=True):
             X, _ = E.fenetres(image, l)
             if X.shape[1] >= 5:
                 L.append(X / np.linalg.norm(X, axis=0))
-        donnees.setdefault(session, {})[prenom] = L
+        donnees.setdefault(session, {}).setdefault(prenom, []).extend(L)
     return donnees
 
 
