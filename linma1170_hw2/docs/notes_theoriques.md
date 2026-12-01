@@ -1,0 +1,306 @@
+# LINMA1170 – Devoir 2 : notes théoriques
+
+Ces notes justifient chaque choix du code, avec sa source, et interprètent les résultats.
+Elles servent de base aux transparents et à la préparation des questions de l'oral.
+Les chiffres viennent de `resultats/validation.md` et `resultats/performances.md`.
+
+## 0. Vue d'ensemble
+
+Algorithme de Golub–Kahan–Reinsch (énoncé §3.2), pour m ≥ n :
+
+```
+A ──(1) Householder──▶ Q_B^* A P_B = B          bidiagonale complexe     src/1householder.c
+B ──(2) phases──────▶ D_L^* B D_R = B̃            bidiagonale réelle ≥ 0   src/2bidiagReelle.c
+B̃ ──(3) QR implicite─▶ U_B^T B̃ V_B = Σ           rotations de Givens      src/3qrBidiagonale.c
+(4) signes, tri, U = Q_B D_L U_B, V = P_B D_R V_B                       src/4svd.c
+```
+
+Si m < n, on traite A^* = V Σ U^* (de taille n × m, avec n > m). Dans le code, il suffit d'échanger les
+pointeurs de sortie (U, ldu) ↔ (V, ldv) : aucune copie supplémentaire, puisque A est de toute façon
+recopiée (elle est `const`).
+
+| Brique | Source |
+|---|---|
+| Réflecteur, choix du signe, HB = B − 2v(v^T B)/(v^T v), H jamais formé | CM « Eigenvalues », slides 49–53 ; APE QR |
+| Réduction à deux côtés (Hessenberg/tridiagonale) | CM slides 54–55 |
+| Réflecteur complexe, réflecteur à droite sur r̄ | énoncé, étape 1 |
+| Rotations de Givens, `hypot`, c = 1 et s = 0 si r = 0 | APE QR §2 |
+| QR avec décalage, déflation, plafond de pas | CM slides 47–48 et 56–57 ; APE-7 |
+| Décalage de Wilkinson, cas d_k = 0, déflation absolue | énoncé, étape 3 |
+| Mesures ‖A − QR‖/‖A‖, ‖Q^*Q − I‖, matrice nulle en absolu | APE QR, question 3 |
+| Ne pas former A^*A | énoncé §3.1 ; CM slides 15–19 (même idée : ne pas transformer un problème bien conditionné en problème mal conditionné) |
+| Interface Python par ctypes | TP_CSR/interface.py |
+
+Pas de BLAS : aucun TP ni CM ne l'utilise, toutes les boucles sont écrites à la main comme en APE 1 et APE QR.
+
+## 1. Étape 1 – bidiagonalisation de Householder complexe
+
+**Réflecteur.** Soit x ∈ C^ℓ, x_1 = e^{iθ}|x_1| (θ = 0 si x_1 = 0), α = −e^{iθ}‖x‖ et w = x − αe_1. Alors
+H = I − 2ww^*/(w^*w) vérifie Hx = αe_1 (énoncé). Deux remarques sont exploitées dans le code :
+
+* **Pas d'annulation** : w_1 = x_1 − α = e^{iθ}(|x_1| + ‖x‖), somme de deux nombres positifs.
+  C'est la version complexe du choix « s = signe(x_1) » du CM (slide 53).
+* **w^*w sans boucle** : w^*w = (|x_1| + ‖x‖)² + (‖x‖² − |x_1|²) = 2‖x‖(‖x‖ + |x_1|).
+  On stocke β = 2/(w^*w) = 1/(‖x‖(‖x‖ + |x_1|)).
+* **Rien à recopier** : la queue de w est celle de x, qui se trouve déjà dans la zone de W que le
+  réflecteur annule. On ne range à part que w_1 (`w1G[k]`) et β (`betaG[k]`), comme LAPACK.
+* Si la queue de x est nulle, x est déjà de la forme voulue : on prend H = I (β = 0) et on garde
+  d_k = x_1 complexe. L'étape 2 absorbe sa phase. C'est le cas du dernier réflecteur H_n quand m = n.
+
+**Réflecteur à droite.** Pour annuler une partie de ligne r^T, on construit G pour r̄ : G étant
+hermitienne, r^T G = (G r̄)^* = ᾱ e_1^T. Dans le code, on conjugue la ligne en place, on construit le
+réflecteur, puis on écrit e_k = ᾱ.
+
+**Application sans former H** : HX = X − w (β w^*X), soit un produit scalaire puis une mise à jour par
+colonne, avec l'indice de ligne le plus interne (stockage par colonnes ; cf. APE QR, ordre des
+boucles). À droite, YG = Y − β (Yv) v^* : on calcule t = Yv colonne par colonne, puis on met à jour.
+
+**Coût** (m = n, en multiplications-additions complexes, une MAC complexe valant 8 flops) :
+Σ_k 2(n−k)² ≈ 2n³/3 par côté, soit **4n³/3 MAC ≈ 10,7 n³ flops**.
+
+## 2. Étape 2 – bidiagonale réelle
+
+χ_1 = 1, π_k = d_k χ_k / |d_k|, χ_{k+1} = π_k ē_k / |e_k| (π_k = χ_k si d_k = 0, χ_{k+1} = 1 si e_k = 0).
+
+* π̄_k d_k χ_k = (d̄_k χ̄_k / |d_k|) d_k χ_k = |d_k| |χ_k|² = |d_k| ;
+* π̄_k e_k χ_{k+1} = π̄_k e_k π_k ē_k / |e_k| = |π_k|² |e_k|² / |e_k| = |e_k|.
+
+Comme B = D_L B̃ D_R^*, on obtient A = (Q_B D_L) B̃ (P_B D_R)^*. Coût en O(n), négligeable (0,1 ms pour n = 1000).
+
+**Conséquence pratique** : toutes les rotations de l'étape 3 sont réelles. On accumule donc U_B et V_B en
+`double` (n × n) et non en `double complex`, ce qui divise environ par 4 le coût de l'accumulation.
+
+## 3. Étape 3 – QR implicite de Golub–Kahan
+
+**Pourquoi ça marche.** Les σ_k² sont les valeurs propres de T = B̃^T B̃, qui est tridiagonale
+symétrique. Un pas QR décalé sur T (CM slide 57) a pour première rotation celle qui annule le second
+coefficient de la première colonne de T − µI, soit (d_p² − µ, d_p e_p, 0, …). C'est exactement
+y = d_p² − µ, z = d_p e_p. Les rotations suivantes ne servent qu'à rétablir la forme bidiagonale
+(chasse du coefficient parasite) sans toucher à la première colonne. Par le théorème du Q implicite,
+on a donc effectué un pas QR sur T **sans jamais la former**, ce qui préserve la précision (§3.1).
+Un pas coûte O(q − p) sans vecteurs.
+
+**Conventions.** J = [c −s; s c], (y z)J = (r 0) ; rotation à droite : B̃ ← B̃ J_{k,k+1}, V_B ← V_B J ;
+à gauche : B̃ ← J^T B̃, U_B ← U_B J. Le même `tournerColonnes` sert pour U_B et V_B. Le cas r = 0
+donne J = I (APE QR).
+
+**Décalage de Wilkinson.** Valeur propre de [a b; b c] la plus proche de c, avec δ = (a − c)/2 :
+µ = c − b²/(δ + sign(δ)√(δ² + b²)). Cette formule est obtenue en multipliant par la quantité conjuguée :
+pas de soustraction de nombres voisins, même argument que le signe du réflecteur. Pourquoi pas le
+décalage de Rayleigh µ = c ? APE-7 (exercice 3B) montre qu'il stagne sur [2 1; 1 2] (symétrie parfaite),
+alors que le décalage de Wilkinson garantit la convergence pour une tridiagonale symétrique.
+
+**Déflation** : |e_k| ≤ τ‖B‖ ou |d_k| ≤ τ‖B‖ ⇒ coefficient mis à 0, avec τ = 10ε et ‖B‖ = max(|d_k| + |e_k|)
+calculé une fois (comme η en APE-7). Par Weyl, chaque modification déplace les σ d'au plus τ‖B‖ :
+c'est du même ordre que l'erreur inévitable de la bidiagonalisation. Un test relatif
+|e_k| ≤ ε(|d_k| + |d_{k+1}|) coûterait des pas inutiles, car e_k stagne au niveau ε‖B‖.
+
+**Cas d_k = 0** (indispensable pour les matrices de rang déficient, testé dans `test_etapes`) :
+* si k < q, des rotations à gauche sur les lignes (j, k), j = k+1..q, chassent e_k le long de la ligne k ;
+* si k = q, des rotations à droite sur les colonnes (j, q), j = q−1..p, chassent e_{q−1} vers le haut.
+
+Le bloc est alors scindé. Sur une bidiagonale dont tous les e_k sont non nuls, d_k = 0 n'entraîne qu'une
+seule valeur singulière nulle (rang ≥ n − 1). Le test « d_0 = d_5 = d_6 = d_q = 0 » le montre : un seul
+passage est nécessaire.
+
+**Nombre de pas** : environ 1,5 à 1,7 pas de Golub–Kahan par valeur singulière, décroissant avec n
+(figure P3). Pour une tridiagonale symétrique, la convergence avec décalage de Wilkinson est en
+pratique cubique : quelques pas isolent e_{q−1}. De plus, pendant ces pas, les autres e_k décroissent
+aussi, si bien que les blocs suivants démarrent déjà « préconvergés ». Plafond retenu : 30 pas par
+valeur singulière (code de retour 1), soit 20 fois la valeur observée.
+
+## 4. Étape 4 – signes, tri, assemblage
+
+* σ_k = |d_k| ; si d_k < 0, on change le signe de la colonne k de V_B (car B̃ = U_B diag(d) V_B^T).
+* Tri par sélection : au plus n − 1 échanges. On permute les colonnes **réelles** de U_B et V_B (n × n)
+  plutôt que celles, complexes, de U (m × n).
+* U = H_1(H_2(⋯ H_n [D_L U_B; 0])) : on écrit [D_L U_B; 0] directement dans le tableau U de
+  l'utilisateur, puis on applique les réflecteurs **du dernier au premier**, H_k n'agissant que sur les
+  lignes k..m. Même principe pour V = G_1(⋯ G_{n−2} D_R V_B). C'est la question 5 du thème « Algorithme
+  QR » de la liste d'examen : on n'a jamais besoin de former Q_B.
+* Coût : Σ_k 2(m−k)n + Σ_k 2(n−k)n ≈ **2n³ MAC complexes ≈ 16n³ flops** (m = n).
+
+## 5. Optimisations retenues et écartées
+
+Retenues (toutes dans le cours) :
+1. Réflecteurs et rotations jamais formés.
+2. A^*A jamais formé.
+3. U = NULL ou V = NULL : U_B ou V_B ne sont pas alloués, aucune rotation n'est accumulée de ce côté et
+   l'assemblage est sauté. Les valeurs seules coûtent alors l'étape 1 + O(n²).
+4. Accumulation réelle après l'étape 2.
+5. Tri sur U_B et V_B réels.
+6. Une seule copie de travail W, avec les réflecteurs rangés dans les zones annulées.
+7. Toutes les allocations faites une fois, en tête de `svd`.
+8. Accès mémoire par colonnes contiguës.
+
+Écartées (hors cours ou peu rentables), à citer comme pistes :
+* `-fcx-limited-range` (pas de vérification NaN/inf dans le produit complexe C99) : seulement 10 %
+  de gain mesuré, et non portable sous clang.
+* `-march=native` : environ 30 % de gain (vectorisation), mais l'exécutable n'est plus portable.
+* Householder par blocs (forme WY, opérations de niveau 3) : c'est ce qui rend LAPACK rapide.
+* Divide-and-conquer (`zgesdd`).
+* QR préalable si m ≫ n.
+* Variante de Demmel–Kahan.
+* Méthode de Jacobi.
+
+## 6. Validation (section 4) – interprétation
+
+Voir `resultats/validation.md` et les figures V2–V4.
+
+* **Ordre de grandeur ε.** L'algorithme n'utilise que des transformations unitaires (réflecteurs,
+  rotations, phases), qui sont stables au sens inverse. Les (U, Σ, V) calculés sont la SVD exacte
+  d'une matrice A + E, avec ‖E‖ ≤ p(m, n) ε ‖A‖. Résidu et orthogonalité sont donc des petits multiples
+  de ε, et par Weyl |σ̂_k − σ_k| ≤ ‖E‖_2 ≈ p(n) ε σ_1.
+* **Croissance avec n** (V2). Chaque coefficient subit O(n) réflecteurs et O(n) rotations, chacun
+  ajoutant une erreur relative d'ordre ε. Les erreurs d'arrondi se compensant en partie, on observe :
+  * un résidu relatif qui croît comme ≈ ε√n (de 1,8e-15 à 9,0e-15 entre n = 25 et 800) ;
+  * ‖U^*U − I‖_F qui croît comme ≈ εn (de 6,8e-15 à 1,8e-13). Ce n'est pas une dégradation par
+    coefficient : chacun des n² produits scalaires u_j^*u_k a une erreur d'ordre ε, et une norme de
+    Frobenius de n² termes d'ordre ε vaut ≈ nε (à n = 800, 1,8e-13 ≈ 1,0·800ε).
+
+  LAPACK fait environ 2 fois mieux sur l'orthogonalité : il calcule les vecteurs par divide-and-conquer,
+  avec moins de rotations accumulées.
+* **Vecteurs singuliers non comparés coefficient par coefficient** : ils ne sont définis qu'à une phase
+  près (u_k, v_k) → (e^{iθ}u_k, e^{iθ}v_k), ou à un sous-espace près pour une σ multiple. Pour les σ
+  multiples, on compare donc les projecteurs U_I U_I^* aux projecteurs exacts : écart 3,6e-15.
+* **Rang déficient et matrice nulle** : σ ≈ ε σ_1 (ou 0) là où l'on attend 0 ; résidu absolu pour A = 0.
+* **κ jusqu'à 10¹⁴** : l'erreur max |Δσ|/σ_1 reste ≈ 10⁻¹⁵. En revanche, l'erreur **relative** sur
+  σ_min croît comme ε κ (V3, pointillés). C'est la limite de toute méthode stable au sens inverse :
+  les petites σ n'ont qu'une précision absolue. À κ = 10¹⁵, σ_min = 10⁻¹⁵ < τ‖B‖ ≈ 2·10⁻¹⁵ est mise à 0
+  par la déflation, ce qui est cohérent avec cette précision absolue.
+
+## 7. Pourquoi ne pas passer par A^*A (énoncé §3.1, figures V3 et V4)
+
+Former A^*A introduit une erreur d'ordre ε‖A‖², d'où une erreur ε σ_1²/σ_k sur σ_k, soit une erreur
+relative ε κ² sur σ_min (au lieu de ε κ).
+
+* V3 : la courbe A^*A suit ε κ² et perd tout (erreur relative 1) dès κ ≈ 1/√ε ≈ 7·10⁷. À κ = 10⁸, elle
+  est déjà à 2,5·10⁻², contre 10⁻⁹ pour notre SVD.
+* V4 (κ = 10¹⁴) : nos erreurs absolues restent sous ε σ_1 pour tous les σ_k, alors que celles de A^*A
+  suivent ε σ_1²/σ_k. Sous σ = √ε σ_1 ≈ 10⁻⁸, A^*A ne renvoie plus que du bruit d'ordre 10⁻⁸.
+* Exemple de l'énoncé (δ = 10⁻⁹) : notre SVD donne σ_2 = 1,000000·10⁻⁹ ; A^*A donne σ_2 = 0.
+
+## 8. Performances (figures P1–P4)
+
+* **O(n³)** : pente log-log de 3,15 pour la SVD complète (3,0 pour les valeurs seules) (P1) ; à n fixé, coût linéaire en m (P4),
+  conformément au O(mn²) attendu.
+* **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,3–3,4 à n = 800–1000.
+  Les ≈ 9n³ flops réels du QR avec vecteurs correspondent à ≈ 1,5n pas × n/2 rotations par pas × 2
+  matrices × 6n flops.
+* **Partie la plus coûteuse** (P2) : l'assemblage de U et V (≈ 45 %), puis la bidiagonalisation
+  (≈ 30–35 %), puis l'accumulation des rotations (≈ 20–25 %). Sans vecteurs, la bidiagonalisation
+  représente 97 % du temps.
+* **Comparaison à LAPACK** (numpy limité à 1 cœur) : nous sommes 4 à 5 fois plus lents pour n ≥ 200 (4,9 à n = 1000). Nos
+  opérations sont de niveau 2 (produit matrice–vecteur, une colonne à la fois) et limitées par la
+  bande passante mémoire. LAPACK regroupe les réflecteurs par blocs (forme WY), ce qui donne des
+  produits matrice–matrice réutilisant le cache, vectorise, et utilise divide-and-conquer pour les
+  vecteurs. Rester à un facteur ≈ 5 avec un code de niveau 2 sans blocs est raisonnable.
+
+## 9. Questions probables à l'oral (réponses courtes)
+
+1. **Pourquoi Householder plutôt que Gram–Schmidt pour la bidiagonalisation ?** Orthogonalité à ε près
+   indépendamment du conditionnement. Gram–Schmidt classique perd l'orthogonalité en ε κ², la version
+   modifiée en ε κ (APE QR).
+2. **Pourquoi deux réflecteurs différents à gauche et à droite ?** Un seul réflecteur appliqué des deux
+   côtés (similitude) ne donnerait qu'une forme de Hessenberg. Ici, on veut des transformations
+   *équivalentes* (U ≠ V), donc indépendantes à gauche et à droite : on peut annuler plus (bidiagonale).
+3. **Que se passe-t-il si on n'utilise pas de décalage ?** Convergence linéaire au rapport
+   (σ_{k+1}/σ_k)², qui peut être arbitrairement lente (APE-7). Avec Wilkinson : ≈ 1,5 pas par σ.
+4. **Pourquoi « implicite » ?** On ne forme ni T = B^T B ni T − µI. Le théorème du Q implicite garantit
+   que la première rotation, suivie de la chasse du coefficient parasite, reproduit le pas QR explicite.
+   Le coût est O(n) par pas au lieu de O(n³).
+5. **Lien σ / valeurs propres** : A^*A v_k = σ_k² v_k, AA^* u_k = σ_k² u_k ; la matrice hermitienne
+   augmentée [0 A; A^* 0] a pour valeurs propres ±σ_k (et |m − n| fois zéro). Pour A normale, σ_k = |λ_k|.
+6. **Conditionnement des σ** : par Weyl, |σ_k(A + E) − σ_k(A)| ≤ ‖E‖_2 ; le problème est donc
+   parfaitement conditionné en absolu. Une méthode stable au sens inverse donne une erreur absolue ε σ_1.
+7. **Coût et ordre d'assemblage de Q** : on applique H_1(H_2(⋯ H_n X)) en partant de la droite, sans
+   former Q_B (question 5 du thème « Algorithme QR »).
+8. **Pourquoi la précision des vecteurs singuliers dépend-elle de l'écart entre σ ?** Pour une σ multiple
+   ou très proche d'une autre, seul le sous-espace est bien conditionné. C'est pourquoi on compare des
+   projecteurs, et non des vecteurs.
+
+## 10. Application – qui a écrit ? (énoncé §5)
+
+> Chiffres actuels : 4 scripteurs (Henry, Jean, Jérôme, Victor) pour le texte libre ; texte commun
+> seulement pour Jean et Victor. À relancer (`make application`) quand les deux derniers textes
+> communs seront dans `data/ecritures/`.
+
+**Problème et modèle.** On dispose de pages manuscrites de chaque membre. Il s'agit de dire, à partir
+d'un fragment d'écriture jamais vu, qui l'a écrit. C'est la méthode d'Eldén pour les chiffres
+manuscrits (« Matrix Methods in Data Mining and Pattern Recognition », ch. 10 ; transparents
+`HandwritingDigits.pdf`), transposée du chiffre au scripteur. Elle n'utilise que la SVD, les moindres
+carrés et Eckart–Young.
+
+**Données.** Pour chaque personne :
+* `Prénom.pdf` : un texte libre (anglais, cours de fluides, deux fables de La Fontaine) ;
+* `Prénom_commun.pdf` : le même texte recopié par tous, plus les chiffres et les deux alphabets.
+
+**Données → matrices.** Prétraitement (`scripts/ecriture.py`, numpy et Pillow seulement) :
+1. mise à l'échelle physique commune (150 points par pouce, quelle que soit la résolution du scan :
+   de 189 à 315 points par pouce selon les pages) ;
+2. **fond normalisé localement** : la page de Jérôme a un fond gris qui s'assombrit vers le bas, et un
+   seuil global y prenait la moitié de la page pour de l'encre ;
+3. seuil d'Otsu ;
+4. **épaisseur de trait normalisée** (squelette de Zhang–Suen puis trait de 3 pixels), pour ne pas
+   reconnaître le stylo ;
+5. lignes trouvées par autocorrélation du profil (interligne) ;
+6. fenêtres glissantes de 48 × 96 pixels (8 × 16 mm, 2 à 3 lettres), **masquées hors de la ligne**,
+   réduites en 16 × 32.
+
+Chaque personne i donne D_i ∈ R^{512 × N_i}, avec N_i ≈ 900–1900 et des colonnes normées.
+La matrice est **réelle** : notre code complexe la traite avec des parties imaginaires nulles, et le
+U obtenu est exactement réel (vérifié).
+
+**Rôle de la SVD.** D_i = U_i Σ_i V_i^T.
+* **u_k** (A2) : « traits propres » de la personne, une base orthonormée des formes de son écriture.
+  u_1 ≈ la fenêtre moyenne (bande du corps de l'écriture) ; les suivants codent la position des
+  jambages, des boucles et **l'inclinaison** (bandes obliques nettes chez Victor et Jérôme).
+* **σ_k²** : énergie des fenêtres de i le long de u_k. Par Eckart–Young, span(U_{i,k}) est le
+  sous-espace de dimension k qui approche le mieux, au sens des moindres carrés, toutes les fenêtres
+  de i. A1 : la décroissance est lente (16 vecteurs captent un peu plus de la moitié de l'énergie), car
+  une fenêtre glissante n'est pas invariante par translation et le sous-espace doit absorber les
+  décalages.
+* **v_k** : coordonnée de chaque fenêtre sur u_k (σ_k v_k(j) = u_k^T d_j). On n'en a pas besoin, d'où
+  l'appel avec V = NULL : notre optimisation « vecteurs non demandés ⇒ coût réduit » sert ici.
+
+**Décision.** Le résidu de moindres carrés r_i(y) = min_x ‖U_{i,k} x − y‖² = ‖y‖² − ‖U_{i,k}^T y‖²
+(projection orthogonale). Une fenêtre ou un segment est attribué au plus petit résidu moyen. Comme
+‖y‖ = 1, les résidus pour **tous** les k s'obtiennent d'un coup par une somme cumulée. k = 16 est
+retenu d'après A3 : le plateau est large (8 à 32 donnent des résultats proches).
+
+**Trois tests, du plus facile au plus honnête** (exactitude équilibrée, k = 16) :
+
+| Test | 1 fenêtre (1,6 cm) | 6 cm | ligne entière | hasard |
+|---|---|---|---|---|
+| 1. texte libre, validation croisée par lignes | 57 % | 81 % | 91 % | 25 % |
+| 2. texte commun, validation croisée (Jean, Victor) | 71 % | 87 % | 100 % | 50 % |
+| 3. appris sur le libre, testé sur le commun | 45 % | 58 % | 76 % | 25 % |
+| contrôle : étiquettes de lignes mélangées | 24 % | 26 % | 27 % | 25 % |
+
+* **Test 2** : le contenu est identique pour tous, il ne peut donc pas expliquer la reconnaissance.
+  Cela répond à l'objection « vous reconnaissez la langue ou le texte ». À confirmer avec 4 scripteurs.
+* **Test 3** : autre texte, autre jour, autre scan. La baisse est attendue : une page ne suffit pas à
+  couvrir toute la variabilité d'une écriture (vitesse, position, stylo). Le résultat reste 3 fois
+  au-dessus du hasard sur une ligne.
+* **Contrôle** : étiquettes mélangées → le hasard. Le classifieur n'apprend pas une structure fictive.
+* **Notre SVD et numpy donnent les mêmes décisions sur 100 % des fenêtres**, avec un écart sur σ de
+  1–2·10⁻¹⁵ σ_1 et un écart entre projecteurs de 10⁻¹³.
+
+**Interprétation et limites.**
+* *Biais d'acquisition.* Avec 3 scripteurs, l'encre brute (épaisseur du stylo conservée) gagnait
+  environ 3 points sur les fragments courts. Avec 4, l'écart disparaît (58 % contre 57 % à 1,6 cm ;
+  85 % contre 91 % par ligne). Le stylo n'est donc pas la clé, mais la normalisation reste prudente.
+  Une **fuite** a aussi été corrigée : une fenêtre plus haute que l'interligne contenait des morceaux
+  des lignes voisines, qui sont en apprentissage, ce qui gonflait les scores.
+* *Confusions* (A5, segments de 2,6 cm) : Henry est le mieux reconnu (82 %), mais il attire aussi les
+  erreurs des autres (24 % de Jean, 33 % de Jérôme). Son sous-espace est le plus « généraliste » : il
+  approche bien des fenêtres qui ne sont pas à lui. Les erreurs du test 3 vont surtout vers Jérôme.
+* *Conditionnement.* Les écarts σ_k/σ_{k+1} ≈ 1,01–1,03 sont petits. Chaque u_k individuel est donc
+  sensible aux perturbations (erreur ∝ ‖E‖/écart), mais le sous-espace complet U_{i,k} et la décision
+  le sont beaucoup moins. Les erreurs d'arrondi (10⁻¹⁵) sont négligeables devant l'échantillonnage :
+  changer de lignes d'apprentissage change bien plus U_{i,k}, d'où la courbe A3 bruitée et plate au-delà
+  de k ≈ 8.
+* *Coût.* Une SVD de 512 × 1500 prend ≈ 1 s avec notre code (0,3 s avec numpy). Le coût est en
+  O(512² N_i) par personne, une fois pour toutes ; une décision ne coûte que 512 k opérations par
+  fenêtre.
+* *Données.* Une ou deux pages par personne. On ne mesure pas la résistance à une imitation volontaire.
