@@ -18,6 +18,7 @@ static inline double module2(double complex z)
 {
     return creal(z) * creal(z) + cimag(z) * cimag(z);
 }
+  
 
 /*
  * Reflecteur complexe pour x = (x_0, x_1, ..., x_{l-1}), ou x_i = x[i*pas].
