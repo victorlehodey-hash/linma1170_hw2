@@ -81,7 +81,7 @@ static void testBidiagonalisation(int m, int n, int complexe)
     memcpy(W, A, (size_t)m * n * sizeof *W);
     double complex *w1G = malloc(n * sizeof *w1G), *w1D = malloc(n * sizeof *w1D);
     double *bG = malloc(n * sizeof *bG), *bD = malloc(n * sizeof *bD);
-    double complex *t = malloc((size_t)m * sizeof *t);
+    double complex *t = malloc((size_t)TAILLE_BLOC * m * sizeof *t);   /* m >= n */
     bidiagonaliser(m, n, W, w1G, bG, w1D, bD, t);
 
     /* X = B (m x n), puis X <- Q_B X, puis X <- X P_B^* = (P_B X^*)^*. */
@@ -301,6 +301,32 @@ static void testsSVD(void)
     svd(3, 2, B, 3, sB, NULL, 0, NULL, 0);
     double errS = fmax(fabs(sB[0] - sqrt(2 + delta * delta)), fabs(sB[1] - delta));
     verifier(errS < 10 * EPS * sB[0], "svd : section 3.1, sigma_2 = 1e-9 retrouvee", errS);
+
+    /* m >> n : QR prealable (U demande si m >= 3 n, valeurs seules si m >= 2 n). */
+    A = matriceAleatoire(400, 20, 1); testCas(400, 20, A, 400, "svd : m >> n, QR prealable (400x20)", 1e-13); free(A);
+    A = matriceAleatoire(20, 400, 1); testCas(20, 400, A, 20, "svd : m << n, QR prealable sur A^* (20x400)", 1e-13); free(A);
+    A = matriceAleatoire(50, 20, 0);  /* 2,5 n : QR pour les valeurs seules, pas pour la SVD complete */
+    testCas(50, 20, A, 50, "svd : 50x20, valeurs seules (QR) = SVD complete (sans QR)", 1e-13); free(A);
+    A = matriceAleatoire(60, 20, 1);  /* lda > m avec QR prealable */
+    testCas(50, 20, A, 60, "svd : QR prealable avec lda > m (50x20 dans 60x20)", 1e-13); free(A);
+
+    /* Mise a l'echelle : sigma(c A) = c sigma(A), meme pour c = 1e200 ou 1e-200
+     * (sans mise a l'echelle, les carres debordent ou deviennent nuls). */
+    {
+        double complex *A0 = matriceAleatoire(12, 7, 1), *Ac = malloc(12 * 7 * sizeof *Ac);
+        double s0[7], sc[7], echelles[2] = {1e200, 1e-200};
+        svd(12, 7, A0, 12, s0, NULL, 0, NULL, 0);
+        for (int t = 0; t < 2; ++t) {
+            double c = echelles[t], err = 0.0;
+            for (int k = 0; k < 12 * 7; ++k) Ac[k] = c * A0[k];
+            int st = svd(12, 7, Ac, 12, sc, NULL, 0, NULL, 0);
+            for (int k = 0; k < 7; ++k) err = fmax(err, fabs(sc[k] / c - s0[k]) / s0[0]);
+            verifier(st == 0 && err < 100 * EPS,
+                     t == 0 ? "svd : sigma(1e200 A) = 1e200 sigma(A) (pas de debordement)"
+                            : "svd : sigma(1e-200 A) = 1e-200 sigma(A) (pas de sous-depassement)", err);
+        }
+        free(A0); free(Ac);
+    }
 
     /* Arguments invalides. */
     double complex C[4] = {1, 2, 3, 4}, U4[4], V4[4];

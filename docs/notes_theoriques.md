@@ -41,9 +41,13 @@ H = I − 2ww^*/(w^*w) vérifie Hx = αe_1 (énoncé). Deux remarques sont explo
 * **Pas d'annulation** : w_1 = x_1 − α = e^{iθ}(|x_1| + ‖x‖), somme de deux nombres positifs.
   C'est la version complexe du choix « s = signe(x_1) » du CM (slide 53).
 * **w^*w sans boucle** : w^*w = (|x_1| + ‖x‖)² + (‖x‖² − |x_1|²) = 2‖x‖(‖x‖ + |x_1|).
-  On stocke β = 2/(w^*w) = 1/(‖x‖(‖x‖ + |x_1|)).
-* **Rien à recopier** : la queue de w est celle de x, qui se trouve déjà dans la zone de W que le
-  réflecteur annule. On ne range à part que w_1 (`w1G[k]`) et β (`betaG[k]`), comme LAPACK.
+  On normalise ensuite w par w_1, comme LAPACK : v = w/w_1, v_1 = 1, et
+  β = 2|w_1|²/(w^*w) = 1 + |x_1|/‖x‖, toujours compris entre 1 et 2 (aucun débordement possible de β).
+* **Norme avec mise à l'échelle** : ‖x‖ = s·‖x/s‖ avec s = max_i(|Re x_i|, |Im x_i|), comme `dznrm2`
+  (BLAS). Sans cela, la somme des carrés déborde pour des coefficients ≈ 10²⁰⁰ ou s'annule pour
+  ≈ 10⁻²⁰⁰ (testé dans `test_etapes` : σ(cA) = c σ(A) pour c = 10^±200).
+* **Rangement** : la queue de v remplace celle de x, dans la zone de W que le réflecteur annule.
+  On ne range à part que v_1 = 1 (`w1G[k]`) et β (`betaG[k]`), comme LAPACK.
 * Si la queue de x est nulle, x est déjà de la forme voulue : on prend H = I (β = 0) et on garde
   d_k = x_1 complexe. L'étape 2 absorbe sa phase. C'est le cas du dernier réflecteur H_n quand m = n.
 
@@ -54,6 +58,15 @@ réflecteur, puis on écrit e_k = ᾱ.
 **Application sans former H** : HX = X − w (β w^*X), soit un produit scalaire puis une mise à jour par
 colonne, avec l'indice de ligne le plus interne (stockage par colonnes ; cf. APE QR, ordre des
 boucles). À droite, YG = Y − β (Yv) v^* : on calcule t = Yv colonne par colonne, puis on met à jour.
+
+**Efficacité** (mesurée, voir §8) :
+* les boucles internes calculent parties réelle et imaginaire à la main (un `double complex` est un
+  tableau de deux `double`, norme C99 §6.2.5). Le produit complexe C99 contient des tests NaN/inf qui
+  empêchent le compilateur de vectoriser ;
+* la seconde passe de G_k (Y ← Y − β t v^*) et le réflecteur à gauche H_{k+1} sont appliqués dans la
+  **même passe**, colonne par colonne : dès que la colonne k+1 est à jour, H_{k+1} est construit, puis
+  appliqué à chaque colonne suivante juste après sa mise à jour. La sous-matrice restante est parcourue
+  2 fois par pas au lieu de 3 (moins de trafic mémoire, mêmes opérations).
 
 **Coût** (m = n, en multiplications-additions complexes, une MAC complexe valant 8 flops) :
 Σ_k 2(n−k)² ≈ 2n³/3 par côté, soit **4n³/3 MAC ≈ 10,7 n³ flops**.
@@ -95,6 +108,9 @@ calculé une fois (comme η en APE-7). Par Weyl, chaque modification déplace le
 c'est du même ordre que l'erreur inévitable de la bidiagonalisation. Un test relatif
 |e_k| ≤ ε(|d_k| + |d_{k+1}|) coûterait des pas inutiles, car e_k stagne au niveau ε‖B‖.
 
+**Mise à l'échelle** : on divise d et e par ‖B‖ avant l'itération et on remultiplie à la fin. Les carrés
+d_k², e_k² du décalage et du premier pas ne débordent plus ; les rotations ne dépendent pas de l'échelle.
+
 **Cas d_k = 0** (indispensable pour les matrices de rang déficient, testé dans `test_etapes`) :
 * si k < q, des rotations à gauche sur les lignes (j, k), j = k+1..q, chassent e_k le long de la ligne k ;
 * si k = q, des rotations à droite sur les colonnes (j, q), j = q−1..p, chassent e_{q−1} vers le haut.
@@ -106,8 +122,8 @@ passage est nécessaire.
 **Nombre de pas** : environ 1,5 à 1,7 pas de Golub–Kahan par valeur singulière, décroissant avec n
 (figure P3). Pour une tridiagonale symétrique, la convergence avec décalage de Wilkinson est en
 pratique cubique : quelques pas isolent e_{q−1}. De plus, pendant ces pas, les autres e_k décroissent
-aussi, si bien que les blocs suivants démarrent déjà « préconvergés ». Plafond retenu : 30 pas par
-valeur singulière (code de retour 1), soit 20 fois la valeur observée.
+aussi, si bien que les blocs suivants démarrent déjà « préconvergés ». Plafond retenu : 30·n pas au
+total, soit 30 par valeur singulière en moyenne (code de retour 1), 20 fois la valeur observée.
 
 ## 4. Étape 4 – signes, tri, assemblage
 
@@ -118,6 +134,10 @@ valeur singulière (code de retour 1), soit 20 fois la valeur observée.
   l'utilisateur, puis on applique les réflecteurs **du dernier au premier**, H_k n'agissant que sur les
   lignes k..m. Même principe pour V = G_1(⋯ G_{n−2} D_R V_B). C'est la question 5 du thème « Algorithme
   QR » de la liste d'examen : on n'a jamais besoin de former Q_B.
+* **Par blocs de 8 réflecteurs** (`TAILLE_BLOC`) : au lieu de parcourir tout U pour chaque réflecteur,
+  on applique H_k, …, H_{k−7} à une colonne de U pendant qu'elle est dans le cache, puis on passe à la
+  colonne suivante. Chaque coefficient subit exactement les mêmes opérations, dans le même ordre, mais
+  U est lue 8 fois moins souvent en mémoire.
 * Coût : Σ_k 2(m−k)n + Σ_k 2(n−k)n ≈ **2n³ MAC complexes ≈ 16n³ flops** (m = n).
 
 ## 5. Optimisations retenues et écartées
@@ -132,14 +152,29 @@ Retenues (toutes dans le cours) :
 6. Une seule copie de travail W, avec les réflecteurs rangés dans les zones annulées.
 7. Toutes les allocations faites une fois, en tête de `svd`.
 8. Accès mémoire par colonnes contiguës.
+9. Arithmétique complexe écrite sur parties réelle et imaginaire dans les boucles internes (§1).
+10. Bidiagonalisation : seconde passe de G_k et H_{k+1} fusionnées (§1).
+11. Assemblage de U et V par blocs de 8 réflecteurs par colonne (§4).
+12. **QR préalable si m ≫ n** (variante facultative de l'énoncé) : A = QR, SVD de R (n × n), U = Q[U_R; 0].
+    Valeurs seules : 4mn² − 4n³/3 flops directement, contre 2mn² + 2n³ avec QR, d'où un gain dès
+    m > 5n/3 en théorie. Avec U, il faut en plus appliquer Q (O(mn²)). Seuils mesurés : m ≥ 2n
+    pour les valeurs seules (gain ×1,3 à m = 4n, ×1,8 à m = 20n), m ≥ 3n avec U.
+13. Mise à l'échelle de ‖x‖ (§1) et de B (§3) : robustesse, coût négligeable.
+14. Option `make NATIVE=1` (`-march=native`, vectorisation AVX) : ≈ ×1,5–1,9 de plus, mais l'exécutable
+    ne tourne que sur un processeur compatible, d'où une option et non le réglage par défaut.
+
+Gain mesuré des points 9 à 11 (n = 1000, même machine, même compilateur, meilleur de 3) : avec gcc 13,
+SVD complète 5,7 s → 4,6 s (×1,2), valeurs seules 1,8 s → 1,4 s (×1,25), et 3,2 s / 0,9 s avec
+`NATIVE=1`. Avec gcc 11, qui vectorise mal le produit complexe C99, le gain est bien plus grand :
+12,8 s → 4,9 s (×2,6) et 5,3 s → 1,35 s (×3,9).
+
+Essayé et écarté : accumuler les rotations de l'étape 3 et les appliquer à U_B, V_B par paquets de
+lignes (meilleure réutilisation du cache) : aucun gain mesuré, U_B et V_B (2 × 8 Mo à n = 1000) tenant
+déjà dans le cache L3.
 
 Écartées (hors cours ou peu rentables), à citer comme pistes :
-* `-fcx-limited-range` (pas de vérification NaN/inf dans le produit complexe C99) : seulement 10 %
-  de gain mesuré, et non portable sous clang.
-* `-march=native` : environ 30 % de gain (vectorisation), mais l'exécutable n'est plus portable.
 * Householder par blocs (forme WY, opérations de niveau 3) : c'est ce qui rend LAPACK rapide.
 * Divide-and-conquer (`zgesdd`).
-* QR préalable si m ≫ n.
 * Variante de Demmel–Kahan.
 * Méthode de Jacobi.
 
@@ -153,8 +188,8 @@ Voir `resultats/validation.md` et les figures V2–V4.
   de ε, et par Weyl |σ̂_k − σ_k| ≤ ‖E‖_2 ≈ p(n) ε σ_1.
 * **Croissance avec n** (V2). Chaque coefficient subit O(n) réflecteurs et O(n) rotations, chacun
   ajoutant une erreur relative d'ordre ε. Les erreurs d'arrondi se compensant en partie, on observe :
-  * un résidu relatif qui croît comme ≈ ε√n (de 1,8e-15 à 9,0e-15 entre n = 25 et 800) ;
-  * ‖U^*U − I‖_F qui croît comme ≈ εn (de 6,8e-15 à 1,8e-13). Ce n'est pas une dégradation par
+  * un résidu relatif qui croît comme ≈ ε√n (de 2,1e-15 à 8,9e-15 entre n = 25 et 800) ;
+  * ‖U^*U − I‖_F qui croît comme ≈ εn (de 7,4e-15 à 1,8e-13). Ce n'est pas une dégradation par
     coefficient : chacun des n² produits scalaires u_j^*u_k a une erreur d'ordre ε, et une norme de
     Frobenius de n² termes d'ordre ε vaut ≈ nε (à n = 800, 1,8e-13 ≈ 1,0·800ε).
 
@@ -162,7 +197,7 @@ Voir `resultats/validation.md` et les figures V2–V4.
   avec moins de rotations accumulées.
 * **Vecteurs singuliers non comparés coefficient par coefficient** : ils ne sont définis qu'à une phase
   près (u_k, v_k) → (e^{iθ}u_k, e^{iθ}v_k), ou à un sous-espace près pour une σ multiple. Pour les σ
-  multiples, on compare donc les projecteurs U_I U_I^* aux projecteurs exacts : écart 3,6e-15.
+  multiples, on compare donc les projecteurs U_I U_I^* aux projecteurs exacts : écart 2,2e-15.
 * **Rang déficient et matrice nulle** : σ ≈ ε σ_1 (ou 0) là où l'on attend 0 ; résidu absolu pour A = 0.
 * **κ jusqu'à 10¹⁴** : l'erreur max |Δσ|/σ_1 reste ≈ 10⁻¹⁵. En revanche, l'erreur **relative** sur
   σ_min croît comme ε κ (V3, pointillés). C'est la limite de toute méthode stable au sens inverse :
@@ -175,22 +210,22 @@ Former A^*A introduit une erreur d'ordre ε‖A‖², d'où une erreur ε σ_1²
 relative ε κ² sur σ_min (au lieu de ε κ).
 
 * V3 : la courbe A^*A suit ε κ² et perd tout (erreur relative 1) dès κ ≈ 1/√ε ≈ 7·10⁷. À κ = 10⁸, elle
-  est déjà à 2,5·10⁻², contre 10⁻⁹ pour notre SVD.
+  est déjà à 2,5·10⁻², contre ≈ 10⁻¹⁰ pour notre SVD.
 * V4 (κ = 10¹⁴) : nos erreurs absolues restent sous ε σ_1 pour tous les σ_k, alors que celles de A^*A
   suivent ε σ_1²/σ_k. Sous σ = √ε σ_1 ≈ 10⁻⁸, A^*A ne renvoie plus que du bruit d'ordre 10⁻⁸.
 * Exemple de l'énoncé (δ = 10⁻⁹) : notre SVD donne σ_2 = 1,000000·10⁻⁹ ; A^*A donne σ_2 = 0.
 
 ## 8. Performances (figures P1–P4)
 
-* **O(n³)** : pente log-log de 3,15 pour la SVD complète (3,0 pour les valeurs seules) (P1) ; à n fixé, coût linéaire en m (P4),
+* **O(n³)** : pente log-log de 3,3 pour la SVD complète (3,25 pour les valeurs seules) (P1) ; à n fixé, coût linéaire en m (P4),
   conformément au O(mn²) attendu.
-* **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,3–3,4 à n = 800–1000.
+* **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,0–3,2 à n = 800–1000.
   Les ≈ 9n³ flops réels du QR avec vecteurs correspondent à ≈ 1,5n pas × n/2 rotations par pas × 2
   matrices × 6n flops.
 * **Partie la plus coûteuse** (P2) : l'assemblage de U et V (≈ 45 %), puis la bidiagonalisation
   (≈ 30–35 %), puis l'accumulation des rotations (≈ 20–25 %). Sans vecteurs, la bidiagonalisation
   représente 97 % du temps.
-* **Comparaison à LAPACK** (numpy limité à 1 cœur) : nous sommes 4 à 5 fois plus lents pour n ≥ 200 (4,9 à n = 1000). Nos
+* **Comparaison à LAPACK** (numpy limité à 1 cœur) : nous sommes 2,5 à 4 fois plus lents pour n ≥ 200 (4,0 à n = 1000, contre 4,9 avant les optimisations 9 à 11). Nos
   opérations sont de niveau 2 (produit matrice–vecteur, une colonne à la fois) et limitées par la
   bande passante mémoire. LAPACK regroupe les réflecteurs par blocs (forme WY), ce qui donne des
   produits matrice–matrice réutilisant le cache, vectorise, et utilise divide-and-conquer pour les
