@@ -35,7 +35,7 @@ double givens(double y, double z, double *c, double *s)
 static void tournerColonnes(int n, double *X, int i, int j, double c, double s)
 {
     if (X == NULL) return;
-    double *xi = X + (size_t)i * n, *xj = X + (size_t)j * n;
+    double *restrict xi = X + (size_t)i * n, *restrict xj = X + (size_t)j * n;
     for (int k = 0; k < n; ++k) {
         double a = xi[k], b = xj[k];
         xi[k] = c * a + s * b;
@@ -139,21 +139,10 @@ static void pasGolubKahan(int n, double *d, double *e, int p, int q, double mu,
     }
 }
 
-int qrBidiagonale(int n, double *d, double *e, double *UB, double *VB,
-                  int maxPas, int *nbPas, int *nbDiagNulle)
+/* Boucle principale (points 1 a 4 de l'enonce) sur B deja mise a l'echelle. */
+static int iterer(int n, double *d, double *e, double *UB, double *VB,
+                  double seuil, int maxPas, int *nbPas, int *nbDiagNulle)
 {
-    *nbPas = 0;
-    *nbDiagNulle = 0;
-    if (n <= 1) return 0;
-
-    /* ||B|| = max_k (|d_k| + |e_k|), calcule une fois (comme eta en APE-7). */
-    double normeB = 0.0;
-    for (int k = 0; k < n; ++k) {
-        double v = fabs(d[k]) + (k + 1 < n ? fabs(e[k]) : 0.0);
-        if (v > normeB) normeB = v;
-    }
-    double seuil = 10.0 * DBL_EPSILON * normeB;   /* tau ||B||, tau = 10 eps */
-
     int q = n - 1;
     for (;;) {
         /* 1. Deflation : test absolu (Weyl : sigma deplacees d'au plus tau ||B||). */
@@ -189,4 +178,37 @@ int qrBidiagonale(int n, double *d, double *e, double *UB, double *VB,
         pasGolubKahan(n, d, e, p, q, mu, UB, VB);
         ++*nbPas;
     }
+}
+
+int qrBidiagonale(int n, double *d, double *e, double *UB, double *VB,
+                  int maxPas, int *nbPas, int *nbDiagNulle)
+{
+    *nbPas = 0;
+    *nbDiagNulle = 0;
+    if (n <= 1) return 0;
+
+    /* ||B|| = max_k (|d_k| + |e_k|), calcule une fois (comme eta en APE-7). */
+    double normeB = 0.0;
+    for (int k = 0; k < n; ++k) {
+        double v = fabs(d[k]) + (k + 1 < n ? fabs(e[k]) : 0.0);
+        if (v > normeB) normeB = v;
+    }
+    if (normeB == 0.0) return 0;                  /* B = 0 : deja diagonale */
+
+    /* Mise a l'echelle B <- B / ||B|| : les carres d_k^2, e_k^2 du decalage
+     * et du premier pas ne debordent plus, meme pour ||B|| ~ 1e200. Les
+     * rotations ne dependent pas de l'echelle ; on remultiplie a la fin. */
+    for (int k = 0; k < n; ++k) {
+        d[k] /= normeB;
+        if (k + 1 < n) e[k] /= normeB;
+    }
+    double seuil = 10.0 * DBL_EPSILON;            /* tau ||B||, tau = 10 eps, ||B|| = 1 */
+
+    int statut = iterer(n, d, e, UB, VB, seuil, maxPas, nbPas, nbDiagNulle);
+
+    for (int k = 0; k < n; ++k) {
+        d[k] *= normeB;
+        if (k + 1 < n) e[k] *= normeB;
+    }
+    return statut;
 }
