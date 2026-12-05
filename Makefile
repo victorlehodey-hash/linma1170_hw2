@@ -2,6 +2,13 @@ CC      = gcc
 CFLAGS  = -std=c99 -Wall -Wextra -O3 -fPIC -Iinclude
 LDLIBS  = -lm
 
+# make NATIVE=1 : optimise pour le processeur de cette machine (vectorisation
+# AVX...). Plus rapide, mais les executables ne tournent que sur un processeur
+# compatible : a ne pas utiliser pour un binaire distribue.
+ifeq ($(NATIVE),1)
+CFLAGS += -march=native
+endif
+
 # Bibliotheque partagee pour Python (ctypes, comme dans TP_CSR/interface.py)
 ifeq ($(shell uname),Darwin)
 LIBSVD  = libsvd.dylib
