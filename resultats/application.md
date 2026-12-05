@@ -8,17 +8,17 @@ Fenêtres 48×96 pixels à 150 points par pouce (8 mm × 16 mm), pas de 8 pixels
 |---|---|---|---|---|
 | Henry | 31 | 1278 | 17 | 1380 |
 | Jean | 17 | 1720 | 19 | 1828 |
-| Jérome | 16 | 930 | 16 | 1631 |
+| Jerome | 16 | 930 | 16 | 1631 |
 | Victor | 13 | 1515 | 15 | 1874 |
 
 ## Vérification de notre svd (numpy.linalg.svd comme référence, pages libres)
 
 | Scripteur | D_i | max|Δσ|/σ₁ | ‖P_k − P_k^ref‖₂ (k = 16) | σ_k/σ_{k+1} | notre svd (s) | numpy (s) |
 |---|---|---|---|---|---|---|
-| Henry | 512×1278 | 9.7e-16 | 2.4e-14 | 1.022 | 2.24 | 0.79 |
-| Jean | 512×1720 | 8.2e-16 | 5.8e-14 | 1.006 | 2.68 | 1.01 |
-| Jérome | 512×930 | 1.2e-15 | 1.1e-14 | 1.027 | 1.98 | 0.59 |
-| Victor | 512×1515 | 1.4e-15 | 1.6e-13 | 1.005 | 2.57 | 0.94 |
+| Henry | 512×1278 | 9.7e-16 | 2.4e-14 | 1.022 | 3.26 | 1.56 |
+| Jean | 512×1720 | 8.2e-16 | 5.8e-14 | 1.006 | 3.40 | 1.25 |
+| Jerome | 512×930 | 1.2e-15 | 1.1e-14 | 1.027 | 2.55 | 0.69 |
+| Victor | 512×1515 | 1.4e-15 | 1.6e-13 | 1.005 | 2.56 | 1.05 |
 
 ## Test 1 – texte libre : exactitude équilibrée selon k (validation croisée, 5 plis)
 
@@ -46,5 +46,5 @@ Fenêtres 48×96 pixels à 150 points par pouce (8 mm × 16 mm), pas de 8 pixels
 | ligne entière | 0.915 | 0.882 | 0.789 | 0.915 | 0.214 | 0.915 |
 
 Décisions identiques avec notre svd et avec numpy : 100.00 % des fenêtres.
-Textes communs disponibles : Henry, Jean, Jérome, Victor.
+Textes communs disponibles : Henry, Jean, Jerome, Victor.
 Un segment de g fenêtres n'existe que sur une ligne assez longue : pour les grands g, les lignes courtes (titres, fins de paragraphe) sont exclues, d'où un score parfois supérieur à « ligne entière ».

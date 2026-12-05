@@ -116,8 +116,8 @@ static int golubKahanReinsch(int mm, int nn, double complex *W, double *s,
                              double complex *Vc, int ldvc, double t0)
 {
     /* Toutes les allocations, une seule fois. */
-    double complex *tampon = malloc((size_t)TAILLE_BLOC * mm * sizeof *tampon); /* >= m, >= TAILLE_BLOC n */
-    double complex *w1G = malloc((size_t)nn * sizeof *w1G);
+    size_t tailleTampon = (size_t)TAILLE_BLOC * nn > (size_t)mm ? (size_t)TAILLE_BLOC * nn : (size_t)mm;
+    double complex *tampon = malloc(tailleTampon * sizeof *tampon);double complex *w1G = malloc((size_t)nn * sizeof *w1G);
     double complex *w1D = malloc((size_t)nn * sizeof *w1D);
     double complex *pi = malloc((size_t)nn * sizeof *pi);
     double complex *chi = malloc((size_t)nn * sizeof *chi);

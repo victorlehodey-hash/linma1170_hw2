@@ -200,10 +200,8 @@ static void testQR(int n, const double *d0, const double *e0, const char *nom)
     for (int k = 0; k + 1 < n; ++k) eNul = fmax(eNul, fabs(e[k]));
     char lib[120];
     snprintf(lib, sizeof lib, "etape 3 : %s (%d pas, %d d_k nuls)", nom, nbPas, nbNul);
-    double total = (err + ortho) / fmax(normeB, 1e-300);
     verifier(st == 0 && eNul == 0.0 && err <= 100 * n * EPS * normeB
              && ortho < 100 * n * EPS, lib, err / fmax(normeB, 1e-300) + ortho);
-    (void)total;
     free(d); free(e); free(UB); free(VB);
 }
 

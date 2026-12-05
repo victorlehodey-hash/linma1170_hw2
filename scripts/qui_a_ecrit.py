@@ -41,14 +41,11 @@ def fenetresNormees(image, ligne):
 
 def apprendre(exclure, k, documents=None, exclure_commun=False):
     """Bases U_k par personne, apprises sur un nombre optionnel de pages."""
-    candidats, exclues = {}, []
+    candidats, exclues_test, exclues_commun = {}, [], []
     for p, prenom, session in E.pagesApprentissage(DONNEES):
         if exclure_commun and session == "commun":
-            exclues.append(p.name)
+            exclues_commun.append(p.name)
             continue
-        candidats.setdefault(prenom, []).append(p)
-    
-    for p, prenom, _ in E.pagesApprentissage(DONNEES):
         candidats.setdefault(prenom, []).append(p)
 
     fenetres, pages = {}, {}
@@ -56,7 +53,7 @@ def apprendre(exclure, k, documents=None, exclure_commun=False):
         selection = []
         for p in fichiers:
             if empreinte(p) == exclure:
-                exclues.append(p.name)
+                exclues_test.append(p.name)
             else:
                 selection.append(p)
         if documents is not None:
@@ -72,8 +69,7 @@ def apprendre(exclure, k, documents=None, exclure_commun=False):
 
     noms = sorted(fenetres)
     bases = {w: base(np.hstack(fenetres[w]), k) for w in noms}
-    return noms, bases, pages, exclues, sorted(set(candidats) - set(noms))
-
+    return noms, bases, pages, exclues_test, exclues_commun, sorted(set(candidats) - set(noms))
 
 def main():
     parser = argparse.ArgumentParser(description="Qui a écrit cette page ?")
@@ -92,11 +88,15 @@ def main():
     limite = "toutes les pages" if args.documents is None else f"au plus {args.documents} page(s) par personne"
     print(f"Apprentissage (k = {args.k}, {limite}) :")
     est_commun = cible.stem.lower().endswith("_commun")
-    noms, bases, pages, exclues, sans = apprendre(empreinte(cible), args.k, args.documents, est_commun)
+    noms, bases, pages, exclues_test, exclues_commun, sans = apprendre(
+        empreinte(cible), args.k, args.documents, est_commun
+    )
     for w in noms:
         print(f"  {w:10s} {len(pages[w])} document(s) : {', '.join(pages[w])}")
-    for e in exclues:
+    for e in exclues_test:
         print(f"  (page exclue de l'apprentissage car c'est la page testée : {e})")
+    if exclues_commun:
+        print(f"  (session commune exclue pour éviter le biais de texte identique : {', '.join(exclues_commun)})")
     if sans:
         print(f"  Attention : plus aucune page d'apprentissage pour {', '.join(sans)}, "
               "qui ne peut donc pas être reconnu.")

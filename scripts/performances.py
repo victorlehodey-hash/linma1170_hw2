@@ -31,26 +31,30 @@ rng = np.random.default_rng(1170)
 REPETITIONS = 3
 
 
-def chrono(f):
-    """Meilleur temps sur REPETITIONS appels (moins sensible aux perturbations)."""
+def chronoStats(f, avec_stats=False):
+    """Meilleur temps sur REPETITIONS appels (et stats correspondantes si demande)."""
     best = np.inf
+    best_st = None
     for _ in range(REPETITIONS):
         t = time.perf_counter()
         f()
-        best = min(best, time.perf_counter() - t)
-    return best
+        dt = time.perf_counter() - t
+        if dt < best:
+            best = dt
+            if avec_stats:
+                best_st = interface.stats()
+    return (best, best_st) if avec_stats else best
 
 
 def mesurerTailles(tailles):
+    interface.svd(gaussienne(rng, 50, 50))   # prechauffage CPU
     lignes = []
-    interface.svd(gaussienne(rng, 50, 50))
     for n in tailles:
         A = gaussienne(rng, n, n)
-        tC = chrono(lambda: interface.svd(A))
-        st = interface.stats()
-        tV = chrono(lambda: interface.svd(A, vecteurs=False))
-        tL = chrono(lambda: np.linalg.svd(A, full_matrices=False))
-        tLv = chrono(lambda: np.linalg.svd(A, compute_uv=False))
+        tC, st = chronoStats(lambda: interface.svd(A), avec_stats=True)
+        tV = chronoStats(lambda: interface.svd(A, vecteurs=False))
+        tL = chronoStats(lambda: np.linalg.svd(A, full_matrices=False))
+        tLv = chronoStats(lambda: np.linalg.svd(A, compute_uv=False))
         lignes.append(dict(n=n, complete=tC, valeurs=tV, lapack=tL, lapackValeurs=tLv,
                            bidiag=st["bidiag"], reelle=st["reelle"], qr=st["qr"],
                            assemblage=st["assemblage"], pas=st["nbPas"]))
@@ -120,7 +124,7 @@ def coutEnM(n=200, ms=(200, 400, 800, 1600, 3200)):
     t = []
     for m in ms:
         A = gaussienne(rng, m, n)
-        t.append(chrono(lambda: interface.svd(A)))
+        t.append(chronoStats(lambda: interface.svd(A)))
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     ax.loglog(ms, t, "o-", label=f"notre svd, n = {n}")
     ax.loglog(ms, t[-1] * np.array(ms) / ms[-1], "k:", label="pente 1")

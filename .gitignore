@@ -1,0 +1,6 @@
+obj/
+bin/
+libsvd.so
+libsvd.dylib
+scripts/__pycache__/
+*.Zone.Identifier
