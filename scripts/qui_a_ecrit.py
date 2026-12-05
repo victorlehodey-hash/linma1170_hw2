@@ -39,9 +39,15 @@ def fenetresNormees(image, ligne):
     return X / np.linalg.norm(X, axis=0), xs
 
 
-def apprendre(exclure, k, documents=None):
+def apprendre(exclure, k, documents=None, exclure_commun=False):
     """Bases U_k par personne, apprises sur un nombre optionnel de pages."""
     candidats, exclues = {}, []
+    for p, prenom, session in E.pagesApprentissage(DONNEES):
+        if exclure_commun and session == "commun":
+            exclues.append(p.name)
+            continue
+        candidats.setdefault(prenom, []).append(p)
+    
     for p, prenom, _ in E.pagesApprentissage(DONNEES):
         candidats.setdefault(prenom, []).append(p)
 
@@ -85,7 +91,8 @@ def main():
 
     limite = "toutes les pages" if args.documents is None else f"au plus {args.documents} page(s) par personne"
     print(f"Apprentissage (k = {args.k}, {limite}) :")
-    noms, bases, pages, exclues, sans = apprendre(empreinte(cible), args.k, args.documents)
+    est_commun = cible.stem.lower().endswith("_commun")
+    noms, bases, pages, exclues, sans = apprendre(empreinte(cible), args.k, args.documents, est_commun)
     for w in noms:
         print(f"  {w:10s} {len(pages[w])} document(s) : {', '.join(pages[w])}")
     for e in exclues:

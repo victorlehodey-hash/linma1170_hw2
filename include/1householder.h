@@ -32,4 +32,7 @@ void appliquerPB(int m, int n, const double complex *W,
                  const double complex *w1D, const double *betaD,
                  double complex *X, int ldx, int nc, double complex *tampon);
 
+void factoriserQR(int m, int n, double complex *W,
+                  double complex *w1Q, double *betaQ);
+
 #endif

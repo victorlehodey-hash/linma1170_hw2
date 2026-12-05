@@ -22,6 +22,10 @@ par tous). Le nom des fichiers n'influence pas l'attribution du scripteur. Trois
 Produit resultats/application.md et resultats/figures/A*.png.
 Usage : make && python3 scripts/application.py
 """
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ[_v] = "1"          # avant l'import de numpy
+
 import platform
 import time
 from pathlib import Path
@@ -166,8 +170,7 @@ def figureSpectres(ecrivains, noms):
         t0 = time.perf_counter()
         Uw, s, _ = interface.svd(D, droite=False)
         t1 = time.perf_counter()
-        sn = np.linalg.svd(D, compute_uv=False)
-        Un = np.linalg.svd(D, full_matrices=False)[0]
+        Un, sn, _ = np.linalg.svd(D, full_matrices=False)   # un seul appel !
         t2 = time.perf_counter()
         U[w] = Uw.real
         k = K_RETENU

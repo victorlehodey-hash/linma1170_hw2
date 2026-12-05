@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 199309L
 #endif
 
+#include <complex.h>
 #include <stdlib.h>
 #include "svd.h"
 #include "0chrono.h"
@@ -13,9 +14,9 @@
 /*
  * Fonction principale : algorithme de Golub-Kahan-Reinsch (enonce, section 3.2).
  *
- *   etape 1  A = Q_B B P_B^*                (1householder.c)
- *   etape 2  B = D_L Btilde D_R^*, Btilde reelle   (2bidiagReelle.c)
- *   etape 3  Btilde = U_B Sigma V_B^T        (3qrBidiagonale.c)
+ *   etape 1  A = Q_B B P_B^*                        (1householder.c)
+ *   etape 2  B = D_L Btilde D_R^*, Btilde reelle    (2bidiagReelle.c)
+ *   etape 3  Btilde = U_B Sigma V_B^T               (3qrBidiagonale.c)
  *   etape 4  signes, tri, U = Q_B D_L U_B, V = P_B D_R V_B   (ici)
  *
  * Si m < n, on applique l'algorithme a A^* = V Sigma U^* (n x m, n > m) et on
@@ -105,6 +106,9 @@ int svd(int m, int n, const double complex *A, int lda,
     double complex *Vc = transpose ? U : V;
     const int lduc = transpose ? ldv : ldu, ldvc = transpose ? ldu : ldv;
 
+    /* Variante section 3.2 : QR prealable si mm >= 2 * nn. */
+    const int qrPrealable = (mm >= 2 * nn);
+
     /* Toutes les allocations, une seule fois. */
     double complex *W = malloc((size_t)mm * nn * sizeof *W);       /* copie de travail */
     double complex *tampon = malloc((size_t)mm * sizeof *tampon);
@@ -118,28 +122,54 @@ int svd(int m, int n, const double complex *A, int lda,
     double *e = malloc((size_t)nn * sizeof *e);
     double *UB = (Uc != NULL) ? identite(nn) : NULL;   /* rien si U n'est pas demande */
     double *VB = (Vc != NULL) ? identite(nn) : NULL;
+    double complex *R = qrPrealable ? calloc((size_t)nn * nn, sizeof *R) : NULL;
+    double complex *w1Q = qrPrealable ? malloc((size_t)nn * sizeof *w1Q) : NULL;
+    double *betaQ = qrPrealable ? malloc((size_t)nn * sizeof *betaQ) : NULL;
     int statut = 2;
     if (!W || !tampon || !w1G || !w1D || !pi || !chi || !betaG || !betaD || !d || !e
-        || (Uc != NULL && !UB) || (Vc != NULL && !VB))
+        || (Uc != NULL && !UB) || (Vc != NULL && !VB)
+        || (qrPrealable && (!R || !w1Q || !betaQ)))
         goto fin;
 
-    /* Copie de A (ou de A^*) : A n'est pas modifiee. */
+    /* Recherche du module maximal pour eviter tout overflow/underflow IEEE-754. */
+    double amax = 0.0;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < m; ++i) {
+            double a = cabs(A[i + (size_t)j * lda]);
+            if (a > amax) amax = a;
+        }
+    const double echelle = (amax > 0.0) ? amax : 1.0;
+    const double invEchelle = 1.0 / echelle;
+
+    /* Copie mise a l'echelle de A (ou de A^*) dans W : A n'est pas modifiee. */
     if (!transpose) {
         for (int j = 0; j < n; ++j)
             for (int i = 0; i < m; ++i)
-                W[i + (size_t)j * mm] = A[i + (size_t)j * lda];
+                W[i + (size_t)j * mm] = A[i + (size_t)j * lda] * invEchelle;
     } else {
         for (int j = 0; j < n; ++j)          /* W[j, i] = conj(A[i, j]) */
             for (int i = 0; i < m; ++i)
-                W[j + (size_t)i * mm] = conj(A[i + (size_t)j * lda]);
+                W[j + (size_t)i * mm] = conj(A[i + (size_t)j * lda]) * invEchelle;
     }
 
-    /* Etape 1 */
-    bidiagonaliser(mm, nn, W, w1G, betaG, w1D, betaD, tampon);
+    /* Etape 1 : bidiagonalisation directe ou QR prealable + bidiag(R). */
+    const double complex *supportB = W;
+    int ldSupport = mm;
+    if (qrPrealable) {
+        factoriserQR(mm, nn, W, w1Q, betaQ);
+        for (int j = 0; j < nn; ++j)
+            for (int i = 0; i <= j; ++i)
+                R[i + (size_t)j * nn] = W[i + (size_t)j * mm];
+        bidiagonaliser(nn, nn, R, w1G, betaG, w1D, betaD, tampon);
+        supportB = R;
+        ldSupport = nn;
+    } else {
+        bidiagonaliser(mm, nn, W, w1G, betaG, w1D, betaD, tampon);
+    }
     double t1 = chrono();
 
     /* Etape 2 */
-    rendreReelle(mm, nn, W, d, e, pi, chi);
+    rendreReelle(ldSupport, nn, supportB, d, e, pi, chi);
     double t2 = chrono();
 
     /* Etape 3 */
@@ -150,9 +180,9 @@ int svd(int m, int n, const double complex *A, int lda,
     }
     double t3 = chrono();
 
-    /* Etape 4 : signes, ordre et assemblage. */
+    /* Etape 4 : signes, ordre, remise a l'echelle et assemblage. */
     signesEtTri(nn, d, UB, VB);
-    for (int k = 0; k < nn; ++k) s[k] = d[k];
+    for (int k = 0; k < nn; ++k) s[k] = d[k] * echelle;
 
     if (Uc != NULL) {
         /* U = H_0 ... H_{n-1} [D_L U_B ; 0] */
@@ -161,7 +191,13 @@ int svd(int m, int n, const double complex *A, int lda,
             for (int i = 0; i < nn; ++i) u[i] = pi[i] * UB[i + (size_t)j * nn];
             for (int i = nn; i < mm; ++i) u[i] = 0.0;
         }
-        appliquerQB(mm, nn, W, w1G, betaG, Uc, lduc, nn);
+        if (qrPrealable) {
+            /* Uc <- Q_1 [ (Q_B D_L U_B) ; 0 ] */
+            appliquerQB(nn, nn, R, w1G, betaG, Uc, lduc, nn);
+            appliquerQB(mm, nn, W, w1Q, betaQ, Uc, lduc, nn);
+        } else {
+            appliquerQB(mm, nn, W, w1G, betaG, Uc, lduc, nn);
+        }
     }
     if (Vc != NULL) {
         /* V = G_0 ... G_{n-3} D_R V_B */
@@ -169,7 +205,7 @@ int svd(int m, int n, const double complex *A, int lda,
             double complex *v = Vc + (size_t)j * ldvc;
             for (int i = 0; i < nn; ++i) v[i] = chi[i] * VB[i + (size_t)j * nn];
         }
-        appliquerPB(mm, nn, W, w1D, betaD, Vc, ldvc, nn, tampon);
+        appliquerPB(ldSupport, nn, supportB, w1D, betaD, Vc, ldvc, nn, tampon);
     }
     double t4 = chrono();
 
@@ -182,5 +218,6 @@ int svd(int m, int n, const double complex *A, int lda,
 fin:
     free(W); free(tampon); free(w1G); free(w1D); free(pi); free(chi);
     free(betaG); free(betaD); free(d); free(e); free(UB); free(VB);
+    free(R); free(w1Q); free(betaQ);
     return statut;
 }

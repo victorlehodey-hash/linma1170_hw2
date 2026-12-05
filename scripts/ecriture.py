@@ -50,14 +50,10 @@ def lirePage(chemin, dpi=DPI):
 # 2. Binarisation (Otsu) et nettoyage des bords
 # ---------------------------------------------------------------------------
 def _flouCarre(x, taille):
-    """Moyenne sur un carre taille x taille (somme cumulee, bords repliques)."""
-    r = taille // 2
-    P = np.pad(x, r, mode="edge")
-    S = np.cumsum(np.cumsum(P, axis=0), axis=1)
-    S = np.pad(S, ((1, 0), (1, 0)))
-    H, W = x.shape
-    return (S[taille:taille + H, taille:taille + W] - S[:H, taille:taille + W]
-            - S[taille:taille + H, :W] + S[:H, :W]) / taille ** 2
+    """Moyenne locale carre par double moyenne glissante 1D (lignes puis colonnes)."""
+    noyau = np.ones(taille) / taille
+    lignes_lissees = np.apply_along_axis(lambda u: np.convolve(u, noyau, mode="same"), 1, x)
+    return np.apply_along_axis(lambda u: np.convolve(u, noyau, mode="same"), 0, lignes_lissees)
 
 
 def normaliserFond(gris, taille=61):
@@ -219,11 +215,18 @@ def fenetres(image, ligne, hauteur=48, largeur=96, pas=8, encreMin=0.04, reducti
         return np.zeros((dim, 0)), np.zeros(0)
     vecteurs, xs = [], []
     for x in range(colonnes[0], colonnes[-1] - largeur + 2, pas):
-        f = strip[:, x:x + largeur]
-        if f.mean() < encreMin:
+        bande = image[max(haut, 0):min(bas, H), x:x + largeur]
+        poids_y = bande.sum(axis=1)
+        if poids_y.sum() < encreMin * hauteur * largeur:
             continue
-        r = reduction
-        f = f.reshape(hauteur // r, r, largeur // r, r).mean(axis=(1, 3))
+        # Barycentre vertical local de l'encre (insensible a l'inclinaison de la feuille)
+        yc_local = max(haut, 0) + int(round(np.average(np.arange(len(poids_y)), weights=poids_y)))
+        f = np.zeros((hauteur, largeur))
+        for r in range(hauteur):
+            y = yc_local - hauteur // 2 + r
+            if max(haut, 0) <= y < min(bas, H):
+                f[r] = image[y, x:x + largeur]
+        f = f.reshape(hauteur // reduction, reduction, largeur // reduction, reduction).mean(axis=(1, 3))
         vecteurs.append(f.ravel(order="F"))
         xs.append(x)
     if not vecteurs:

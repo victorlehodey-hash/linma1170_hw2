@@ -148,3 +148,14 @@ void appliquerPB(int m, int n, const double complex *W,
         appliquerGauche(l, nc, w1D[k], tampon, betaD[k], X + k + 1, ldx);
     }
 }
+
+void factoriserQR(int m, int n, double complex *W,
+                  double complex *w1Q, double *betaQ)
+{
+    for (int k = 0; k < n; ++k) {
+        double complex *col = W + (size_t)k * m + k;
+        double complex alpha = reflecteur(m - k, col, 1, &w1Q[k], &betaQ[k]);
+        appliquerGauche(m - k, n - k - 1, w1Q[k], col, betaQ[k], col + m, m);
+        col[0] = alpha;
+    }
+}

@@ -43,6 +43,7 @@ def chrono(f):
 
 def mesurerTailles(tailles):
     lignes = []
+    interface.svd(gaussienne(rng, 50, 50))
     for n in tailles:
         A = gaussienne(rng, n, n)
         tC = chrono(lambda: interface.svd(A))
