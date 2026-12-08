@@ -4,6 +4,8 @@ Uniquement numpy et Pillow. Etapes :
   1. lirePage      : PDF de Genius Scan (une image JPEG par page) ou image -> niveaux de gris,
                      reechantillonnee a une echelle physique commune (DPI points par pouce) ;
   2. binariser     : fond normalise localement (eclairage), puis seuil d'Otsu (encre = 1) ;
+     enleverGrille : efface les longues droites horizontales et verticales (feuille a carreaux
+                     ou lignee, marge, soulignements) et rebouche les traits qu'elles coupaient ;
   3. normaliserTrait : squelette (amincissement de Zhang-Suen) puis epaississement a une
                      epaisseur fixe, pour que le classifieur ne reconnaisse pas le stylo ;
   4. lignesDeTexte : segmentation en lignes par profil horizontal ;
@@ -85,6 +87,63 @@ def binariser(gris, marge=0.012):
     encre[:mh, :] = encre[-mh:, :] = False
     encre[:, :mw] = encre[:, -mw:] = False
     return encre
+
+
+# ---------------------------------------------------------------------------
+# 2 bis. Suppression des lignes de la feuille (carreaux, lignes, marge)
+# ---------------------------------------------------------------------------
+def _longuesSuitesH(B, L, tolerance=1):
+    """Pixels d'encre appartenant a une droite quasi horizontale d'au moins L pixels.
+
+    Ouverture morphologique par un segment 1 x L, calculee par sommes cumulees : un pixel est
+    garde s'il est couvert par une fenetre de L pixels consecutifs tous a l'encre. Pour tolerer
+    une feuille legerement penchee (la droite descend d'un pixel tous les quelques centimetres),
+    on epaissit d'abord B de tolerance pixels vers le haut et vers le bas."""
+    H, W = B.shape
+    if W < L:
+        return np.zeros_like(B)
+    E = B.copy()
+    for t in range(1, tolerance + 1):
+        E[t:] |= B[:-t]
+        E[:-t] |= B[t:]
+    c = np.zeros((H, W + 1), dtype=np.int32)
+    np.cumsum(E, axis=1, out=c[:, 1:])
+    plein = (c[:, L:] - c[:, :-L]) == L                  # fenetre [s, s+L) entierement a l'encre
+    p = np.zeros((H, W - L + 2), dtype=np.int32)
+    np.cumsum(plein, axis=1, out=p[:, 1:])
+    j = np.arange(W)
+    debut, fin = np.maximum(0, j - L + 1), np.minimum(j, W - L) + 1
+    return ((p[:, fin] - p[:, debut]) > 0) & B           # couvert par une fenetre pleine
+
+
+def _longueurSuitesH(B):
+    """Pour chaque pixel d'encre, longueur de la suite horizontale d'encre qui le contient."""
+    H, W = B.shape
+    debuts = B.copy()
+    debuts[:, 1:] &= ~B[:, :-1]                          # premier pixel de chaque suite
+    ident = np.cumsum(debuts.ravel()).reshape(H, W)      # numero de suite (lignes separees)
+    taille = np.bincount(ident[B], minlength=ident.max() + 1)
+    return np.where(B, taille[ident], 0)
+
+
+def enleverGrille(encre, longueur=120, epaisseur=4):
+    """Efface les lignes d'une feuille a carreaux ou lignee (et marge, soulignements).
+
+    1. Droites : suites quasi horizontales (ou verticales) d'au moins longueur pixels (2 cm a
+       150 DPI, plus long que tout trait d'une lettre).
+    2. Sur une droite horizontale, un pixel n'est efface que si l'encre y est mince dans le sens
+       vertical (au plus epaisseur pixels, soit 0,7 mm) : c'est la ligne seule. Un trait
+       d'ecriture qui la croise prolonge l'encre au-dessus ou au-dessous ; il est conserve. Idem
+       pour les droites verticales. L'epaisseur est mesuree sans l'autre famille de droites, pour
+       que les croisements de la grille soient effaces aussi."""
+    dH = _longuesSuitesH(encre, longueur)
+    dV = _longuesSuitesH(encre.T, longueur).T
+    if not (dH.any() or dV.any()):
+        return encre
+    minceV = _longueurSuitesH((encre & ~dV).T).T <= epaisseur    # epaisseur verticale
+    minceH = _longueurSuitesH(encre & ~dH) <= epaisseur          # epaisseur horizontale
+    effacer = (dH & dV) | (dH & minceV) | (dV & minceH)
+    return encre & ~effacer
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +285,10 @@ def fenetres(image, ligne, hauteur=48, largeur=96, pas=8, encreMin=0.04, reducti
             y = yc_local - hauteur // 2 + r
             if max(haut, 0) <= y < min(bas, H):
                 f[r] = image[y, x:x + largeur]
+        if not f.any():
+            # barycentre entre deux amas d'encre eloignes (ligne haute) : fenetre vide, sans
+            # direction (norme nulle) -> ignoree
+            continue
         f = f.reshape(hauteur // reduction, reduction, largeur // reduction, reduction).mean(axis=(1, 3))
         vecteurs.append(f.ravel(order="F"))
         xs.append(x)
@@ -262,6 +325,6 @@ def pagesApprentissage(dossier):
 
 def pretraiter(chemin, normaliser=True):
     """Page -> (image binaire utilisee, liste des lignes (centre, haut, bas))."""
-    encre = binariser(lirePage(chemin))
+    encre = enleverGrille(binariser(lirePage(chemin)))
     image = normaliserTrait(encre) if normaliser else encre
     return image, lignesDeTexte(encre)

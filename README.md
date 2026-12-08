@@ -98,7 +98,8 @@ déposer des scans PDF (Genius Scan) ou des images PNG/JPG A4. Le nom du dossier
 scripteur, et le suffixe `_commun` désigne la page de texte commun. Relancer ensuite `make application`.
 
 Les pages sont automatiquement ramenées à une échelle physique commune (150 DPI) et corrigées pour
-les variations d'éclairage local.
+les variations d'éclairage local. Les lignes d'une feuille à carreaux ou lignée (droites horizontales
+et verticales de plus de 2 cm) sont effacées, sans couper les traits d'écriture qui les croisent.
 
 ## Codes de retour de `svd`
 
