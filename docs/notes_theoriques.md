@@ -15,6 +15,8 @@ B̃ ──(3) QR implicite─▶ U_B^T B̃ V_B = Σ           rotations de Given
 (4) signes, tri, U = Q_B D_L U_B, V = P_B D_R V_B                       src/4svd.c
 ```
 
+Si A est réelle, les étapes 1 et 4 utilisent `src/1householderReel.c` (même algorithme en `double`, §5).
+
 Si m < n, on traite A^* = V Σ U^* (de taille n × m, avec n > m). Dans le code, il suffit d'échanger les
 pointeurs de sortie (U, ldu) ↔ (V, ldv) : aucune copie supplémentaire, puisque A est de toute façon
 recopiée (elle est `const`).
@@ -142,7 +144,7 @@ total, soit 30 par valeur singulière en moyenne (code de retour 1), 20 fois la 
 
 ## 5. Optimisations retenues et écartées
 
-Retenues (toutes dans le cours) :
+Retenues (les points 1 à 13 s'appuient sur le cours) :
 1. Réflecteurs et rotations jamais formés.
 2. A^*A jamais formé.
 3. U = NULL ou V = NULL : U_B ou V_B ne sont pas alloués, aucune rotation n'est accumulée de ce côté et
@@ -162,11 +164,19 @@ Retenues (toutes dans le cours) :
 13. Mise à l'échelle de ‖x‖ (§1) et de B (§3) : robustesse, coût négligeable.
 14. Option `make NATIVE=1` (`-march=native`, vectorisation AVX) : ≈ ×1,5–1,9 de plus, mais l'exécutable
     ne tourne que sur un processeur compatible, d'où une option et non le réglage par défaut.
+15. **Chemin réel** : si toutes les parties imaginaires de A sont nulles, les étapes 1 et 4 se font en
+    `double` (`src/1householderReel.c`). Une multiplication-addition complexe coûte 4 multiplications et
+    4 additions réelles, et un complexe occupe deux fois plus de mémoire. Gain mesuré sur la SVD complète :
+    ≈ ×2 (bidiagonalisation ≈ ×2, assemblage ≈ ×1,7). L'accumulation des rotations (étape 3), réelle dans les deux cas,
+    ne change pas et devient la plus grande part du temps. Les matrices de l'application sont réelles.
+16. **OpenMP** (`make OMP=1`) : pendant l'assemblage, les colonnes de U (et de V) sont indépendantes ; la
+    boucle sur les colonnes est parallélisée (≈ ×1,8 sur l'assemblage avec 2 cœurs). Désactivé par défaut,
+    pour comparer à LAPACK sur un cœur.
 
-Gain mesuré des points 9 à 11 (n = 1000, même machine, même compilateur, meilleur de 3) : avec gcc 13,
-SVD complète 5,7 s → 4,6 s (×1,2), valeurs seules 1,8 s → 1,4 s (×1,25), et 3,2 s / 0,9 s avec
-`NATIVE=1`. Avec gcc 11, qui vectorise mal le produit complexe C99, le gain est bien plus grand :
-12,8 s → 4,9 s (×2,6) et 5,3 s → 1,35 s (×3,9).
+Effet des points 9 à 11 (n = 1000, même machine, même compilateur, meilleur de 3) : avec gcc 13, la
+SVD complète prend 4,6 s avec ces optimisations et 5,7 s sans (×1,2), les valeurs seules 1,4 s contre
+1,8 s (×1,25), et 3,2 s / 0,9 s avec `NATIVE=1`. Avec gcc 11, qui vectorise mal le produit complexe C99,
+l'écart est bien plus grand : 4,9 s contre 12,8 s (×2,6) et 1,35 s contre 5,3 s (×3,9).
 
 Essayé et écarté : accumuler les rotations de l'étape 3 et les appliquer à U_B, V_B par paquets de
 lignes (meilleure réutilisation du cache) : aucun gain mesuré, U_B et V_B (2 × 8 Mo à n = 1000) tenant
@@ -188,12 +198,12 @@ Voir `resultats/validation.md` et les figures V2–V4.
   de ε, et par Weyl |σ̂_k − σ_k| ≤ ‖E‖_2 ≈ p(n) ε σ_1.
 * **Croissance avec n** (V2). Chaque coefficient subit O(n) réflecteurs et O(n) rotations, chacun
   ajoutant une erreur relative d'ordre ε. Les erreurs d'arrondi se compensant en partie, on observe :
-  * un résidu relatif qui croît comme ≈ ε√n (de 2,1e-15 à 8,9e-15 entre n = 25 et 800) ;
-  * ‖U^*U − I‖_F qui croît comme ≈ εn (de 7,4e-15 à 1,8e-13). Ce n'est pas une dégradation par
+  * un résidu relatif qui croît comme ≈ ε√n (de 1,8e-15 à 8,5e-15 entre n = 25 et 800) ;
+  * ‖U^*U − I‖_F qui croît comme ≈ εn (de 5,7e-15 à 1,6e-13). Ce n'est pas une dégradation par
     coefficient : chacun des n² produits scalaires u_j^*u_k a une erreur d'ordre ε, et une norme de
-    Frobenius de n² termes d'ordre ε vaut ≈ nε (à n = 800, 1,8e-13 ≈ 1,0·800ε).
+    Frobenius de n² termes d'ordre ε vaut ≈ nε (à n = 800, 1,6e-13 ≈ 0,9·800ε).
 
-  LAPACK fait environ 2 fois mieux sur l'orthogonalité : il calcule les vecteurs par divide-and-conquer,
+  LAPACK fait environ 1,7 fois mieux sur l'orthogonalité : il calcule les vecteurs par divide-and-conquer,
   avec moins de rotations accumulées.
 * **Vecteurs singuliers non comparés coefficient par coefficient** : ils ne sont définis qu'à une phase
   près (u_k, v_k) → (e^{iθ}u_k, e^{iθ}v_k), ou à un sous-espace près pour une σ multiple. Pour les σ
@@ -217,19 +227,27 @@ relative ε κ² sur σ_min (au lieu de ε κ).
 
 ## 8. Performances (figures P1–P4)
 
-* **O(n³)** : pente log-log de 3,3 pour la SVD complète (3,25 pour les valeurs seules) (P1) ; à n fixé, coût linéaire en m (P4),
+* **O(n³)** : pente log-log de 3,3 pour la SVD complète (3,1 pour les valeurs seules) (P1) ; à n fixé, coût linéaire en m (P4),
   conformément au O(mn²) attendu.
-* **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,0–3,2 à n = 800–1000.
+* **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,0–3,7 à n = 600–1000.
   Les ≈ 9n³ flops réels du QR avec vecteurs correspondent à ≈ 1,5n pas × n/2 rotations par pas × 2
   matrices × 6n flops.
 * **Partie la plus coûteuse** (P2) : l'assemblage de U et V (≈ 45 %), puis la bidiagonalisation
-  (≈ 30–35 %), puis l'accumulation des rotations (≈ 20–25 %). Sans vecteurs, la bidiagonalisation
+  (≈ 30 %), puis l'accumulation des rotations (≈ 25 %). Sans vecteurs, la bidiagonalisation
   représente 97 % du temps.
-* **Comparaison à LAPACK** (numpy limité à 1 cœur) : nous sommes 2,5 à 4 fois plus lents pour n ≥ 200 (4,0 à n = 1000, contre 4,9 avant les optimisations 9 à 11). Nos
-  opérations sont de niveau 2 (produit matrice–vecteur, une colonne à la fois) et limitées par la
-  bande passante mémoire. LAPACK regroupe les réflecteurs par blocs (forme WY), ce qui donne des
-  produits matrice–matrice réutilisant le cache, vectorise, et utilise divide-and-conquer pour les
-  vecteurs. Rester à un facteur ≈ 5 avec un code de niveau 2 sans blocs est raisonnable.
+* **Comparaison à LAPACK, à algorithme égal** (1 cœur) : `zgesvd` utilise, comme nous, l'itération QR de
+  Golub–Kahan sur la bidiagonale. Nous sommes 1,5 à 2,2 fois plus rapides que lui (5,8 s contre 12,7 s à
+  n = 1000). Raison principale : nous accumulons les rotations dans U_B et V_B réels (n × n), puis
+  appliquons Q_B et P_B une seule fois, alors que `zgesvd` forme Q_B et P_B puis applique chaque rotation
+  à des vecteurs complexes.
+* **Comparaison à `numpy.linalg.svd`** (`zgesdd`, 1 cœur) : nous sommes 3,6 à 4,4 fois plus lents pour
+  n ≥ 600 (≈ 2,5 fois avec `NATIVE=1`). Deux différences d'algorithme l'expliquent : `zgesdd` calcule les
+  vecteurs de la bidiagonale par divide-and-conquer (bien moins d'opérations que l'accumulation de
+  ≈ 1,5n pas de rotations), et regroupe les réflecteurs par blocs (forme WY) pour faire des produits
+  matrice–matrice qui réutilisent le cache. Nos opérations sont de niveau 2 (une colonne à la fois),
+  limitées par la bande passante mémoire.
+* **Matrices réelles** (chemin réel) : ≈ 2,2 fois plus rapide qu'en complexe sur la SVD complète
+  (2,7 s contre 5,8 s à n = 1000) ; `dgesdd` prend 0,54 s.
 
 ## 9. Questions probables à l'oral (réponses courtes)
 
@@ -256,10 +274,6 @@ relative ε κ² sur σ_min (au lieu de ε κ).
 
 ## 10. Application – qui a écrit ? (énoncé §5)
 
-> Chiffres actuels : 4 scripteurs (Henry, Jean, Jérôme, Victor) pour le texte libre ; texte commun
-> seulement pour Jean et Victor. À relancer (`make application`) quand les deux derniers textes
-> communs seront dans `data/ecritures/`.
-
 **Problème et modèle.** On dispose de pages manuscrites de chaque membre. Il s'agit de dire, à partir
 d'un fragment d'écriture jamais vu, qui l'a écrit. C'est la méthode d'Eldén pour les chiffres
 manuscrits (« Matrix Methods in Data Mining and Pattern Recognition », ch. 10 ; transparents
@@ -283,8 +297,8 @@ carrés et Eckart–Young.
    réduites en 16 × 32.
 
 Chaque personne i donne D_i ∈ R^{512 × N_i}, avec N_i ≈ 900–1900 et des colonnes normées.
-La matrice est **réelle** : notre code complexe la traite avec des parties imaginaires nulles, et le
-U obtenu est exactement réel (vérifié).
+La matrice est **réelle** : `svd` la détecte et prend le chemin réel (§5, point 15). Le U obtenu a des
+parties imaginaires exactement nulles.
 
 **Rôle de la SVD.** D_i = U_i Σ_i V_i^T.
 * **u_k** (A2) : « traits propres » de la personne, une base orthonormée des formes de son écriture.
@@ -305,37 +319,43 @@ retenu d'après A3 : le plateau est large (8 à 32 donnent des résultats proche
 
 **Trois tests, du plus facile au plus honnête** (exactitude équilibrée, k = 16) :
 
-| Test | 1 fenêtre (1,6 cm) | 6 cm | ligne entière | hasard |
+| Test | 1 fenêtre (1,6 cm) | 5,8 cm | ligne entière | hasard |
 |---|---|---|---|---|
-| 1. texte libre, validation croisée par lignes | 57 % | 81 % | 91 % | 25 % |
-| 2. texte commun, validation croisée (Jean, Victor) | 71 % | 87 % | 100 % | 50 % |
-| 3. appris sur le libre, testé sur le commun | 45 % | 58 % | 76 % | 25 % |
-| contrôle : étiquettes de lignes mélangées | 24 % | 26 % | 27 % | 25 % |
+| 1. texte libre, validation croisée par lignes | 61 % | 93 % | 92 % | 25 % |
+| 2. texte commun, validation croisée | 56 % | 81 % | 88 % | 25 % |
+| 3. appris sur le libre, testé sur le commun | 52 % | 73 % | 76 % | 25 % |
+| contrôle : étiquettes de lignes mélangées | 20 % | 15 % | 21 % | 25 % |
 
-* **Test 2** : le contenu est identique pour tous, il ne peut donc pas expliquer la reconnaissance.
-  Cela répond à l'objection « vous reconnaissez la langue ou le texte ». À confirmer avec 4 scripteurs.
+* **Test 2** : le contenu est identique pour les 4 scripteurs, il ne peut donc pas expliquer la
+  reconnaissance. Cela répond à l'objection « vous reconnaissez la langue ou le texte ».
 * **Test 3** : autre texte, autre jour, autre scan. La baisse est attendue : une page ne suffit pas à
   couvrir toute la variabilité d'une écriture (vitesse, position, stylo). Le résultat reste 3 fois
   au-dessus du hasard sur une ligne.
-* **Contrôle** : étiquettes mélangées → le hasard. Le classifieur n'apprend pas une structure fictive.
+* **Contrôle** : étiquettes mélangées → au niveau du hasard, et même un peu en dessous. Le classifieur
+  n'apprend pas une structure fictive. Le léger biais vers le bas est connu pour ce type de test : une
+  ligne de test d'étiquette (mélangée) L est retirée de la classe L, qui contient donc un peu moins
+  d'écriture du vrai scripteur de cette ligne que les autres classes, et gagne un peu moins souvent.
 * **Notre SVD et numpy donnent les mêmes décisions sur 100 % des fenêtres**, avec un écart sur σ de
   1–2·10⁻¹⁵ σ_1 et un écart entre projecteurs de 10⁻¹³.
 
 **Interprétation et limites.**
-* *Biais d'acquisition.* Avec 3 scripteurs, l'encre brute (épaisseur du stylo conservée) gagnait
-  environ 3 points sur les fragments courts. Avec 4, l'écart disparaît (58 % contre 57 % à 1,6 cm ;
-  85 % contre 91 % par ligne). Le stylo n'est donc pas la clé, mais la normalisation reste prudente.
-  Une **fuite** a aussi été corrigée : une fenêtre plus haute que l'interligne contenait des morceaux
-  des lignes voisines, qui sont en apprentissage, ce qui gonflait les scores.
-* *Confusions* (A5, segments de 2,6 cm) : Henry est le mieux reconnu (82 %), mais il attire aussi les
-  erreurs des autres (24 % de Jean, 33 % de Jérôme). Son sous-espace est le plus « généraliste » : il
-  approche bien des fenêtres qui ne sont pas à lui. Les erreurs du test 3 vont surtout vers Jérôme.
+* *Biais d'acquisition.* Contrôle « encre brute » (épaisseur du stylo conservée) : 62 % contre 61 % à
+  1,6 cm, 92 % dans les deux cas par ligne. Le stylo n'explique donc pas la reconnaissance ; la
+  normalisation du trait reste une précaution.
+* *Fuite entre lignes.* Une fenêtre plus haute que l'interligne contiendrait des morceaux des lignes
+  voisines, qui sont en apprentissage, et gonflerait les scores. C'est pourquoi les fenêtres sont
+  masquées hors de leur ligne (prétraitement, point 6).
+* *Confusions* (A5, segments de 2,6 cm) : Victor (77 %) et Jean (73 %) sont les mieux reconnus, puis
+  Henry (70 %) et Jérôme (61 %). Henry attire une bonne part des erreurs (17 % de Jean, 29 % de Jérôme) :
+  son sous-espace est le plus « généraliste », il approche bien des fenêtres qui ne sont pas à lui. Au
+  test 3, les erreurs vont aussi surtout vers Henry (44 % des lignes de Jérôme).
 * *Conditionnement.* Les écarts σ_k/σ_{k+1} ≈ 1,01–1,03 sont petits. Chaque u_k individuel est donc
   sensible aux perturbations (erreur ∝ ‖E‖/écart), mais le sous-espace complet U_{i,k} et la décision
   le sont beaucoup moins. Les erreurs d'arrondi (10⁻¹⁵) sont négligeables devant l'échantillonnage :
   changer de lignes d'apprentissage change bien plus U_{i,k}, d'où la courbe A3 bruitée et plate au-delà
   de k ≈ 8.
-* *Coût.* Une SVD de 512 × 1500 prend ≈ 1 s avec notre code (0,3 s avec numpy). Le coût est en
+* *Coût.* Une SVD de 512 × 1500 (V non demandé) prend ≈ 0,35 s avec notre code, contre ≈ 0,3 s avec
+  numpy. Le coût est en
   O(512² N_i) par personne, une fois pour toutes ; une décision ne coûte que 512 k opérations par
   fenêtre.
 * *Données.* Une ou deux pages par personne. On ne mesure pas la résistance à une imitation volontaire.

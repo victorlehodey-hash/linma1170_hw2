@@ -4,8 +4,8 @@
 #include "1householderReel.h"
 
 /*
- * Etape 1 en arithmetique reelle : copie de 1householder.c ou chaque
- * conjugue disparait et la phase e^{i arg x_0} devient le signe de x_0.
+ * Etape 1 en arithmetique reelle : meme algorithme que 1householder.c, ou
+ * les conjugues disparaissent et la phase e^{i arg x_0} devient le signe de x_0.
  * Memes optimisations : passe fusionnee G_k / H_{k+1} et assemblage par
  * blocs de TAILLE_BLOC reflecteurs (et OpenMP si compile avec OMP=1).
  */
