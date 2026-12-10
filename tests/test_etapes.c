@@ -410,6 +410,27 @@ static void testsCheminReel(void)
     for (int k = 0; k < 36; ++k) dif = fmax(dif, cabs(Va[k] - Vc[k]));
     verifier(dif == 0.0, "reel : U seul / V seul identiques a la SVD complete", dif);
     free(A);
+
+    /* lda > m, avec et sans QR prealable. */
+    A = matriceAleatoire(12, 5, 0);
+    testCas(8, 5, A, 12, "reel : lda > m (8x5 dans un tableau 12x5)", 1e-13); free(A);
+    A = matriceAleatoire(60, 20, 0);
+    testCas(50, 20, A, 60, "reel : QR prealable avec lda > m (50x20 dans 60x20)", 1e-13); free(A);
+
+    /* Mise a l'echelle du reflecteur reel : sigma(c A) = c sigma(A). */
+    {
+        double complex *A0 = matriceAleatoire(12, 7, 0), *Ac = malloc(12 * 7 * sizeof *Ac);
+        double s0[7], sc2[7], echelles[2] = {1e200, 1e-200}, err = 0.0;
+        int st = svd(12, 7, A0, 12, s0, NULL, 0, NULL, 0);
+        for (int t = 0; t < 2; ++t) {
+            for (int k = 0; k < 12 * 7; ++k) Ac[k] = echelles[t] * A0[k];
+            st |= svd(12, 7, Ac, 12, sc2, NULL, 0, NULL, 0);
+            for (int k = 0; k < 7; ++k) err = fmax(err, fabs(sc2[k] / echelles[t] - s0[k]) / s0[0]);
+        }
+        verifier(st == 0 && svdDernierReel && err < 100 * EPS,
+                 "reel : sigma(1e200 A) et sigma(1e-200 A) sans debordement", err);
+        free(A0); free(Ac);
+    }
 }
 
 int main(void)

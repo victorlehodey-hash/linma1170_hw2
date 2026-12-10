@@ -10,7 +10,7 @@ l'algorithme de Golub–Kahan–Reinsch, sans BLAS ni LAPACK :
 
 **Chemin réel.** Si toutes les parties imaginaires de $A$ sont nulles, les étapes 1 et 4 se font en
 arithmétique réelle (`src/1householderReel.c`) : à $n = 1000$, la bidiagonalisation est environ 2 fois
-plus rapide et l'assemblage 1,7 fois. Les étapes 2 et 3 étaient déjà réelles. Les sorties restent des
+plus rapide et l'assemblage 1,7 fois. Les étapes 2 et 3 sont réelles dans les deux cas. Les sorties restent des
 tableaux complexes, à parties imaginaires nulles. La variable globale `svdCheminReel = 0` force le
 chemin complexe, pour comparer les deux.
 
@@ -32,11 +32,11 @@ il faut `libomp` (`brew install libomp`).
 ```bash
 make                        # compile libsvd.so (ou libsvd.dylib sur macOS) + bin/test_svd, bin/test_etapes, bin/bench_svd
 make clean && make NATIVE=1 # idem avec -march=native (plus rapide, non portable)
-make clean && make OMP=1    # assemblage de U et V en parallele (OpenMP) ; OMP_NUM_THREADS fixe le nombre de coeurs
-make test                   # 48 tests unitaires (par étape et cas limites) + programme de test de l'énoncé
+make clean && make OMP=1    # assemblage de U et V en parallèle (OpenMP) ; OMP_NUM_THREADS fixe le nombre de cœurs
+make test                   # 51 tests unitaires (par étape et cas limites) + programme de test de l'énoncé
 make bench                  # temps par étape en C seul (n = 100 ... 1000), matrices complexes puis réelles
 make validation             # section 4 : resultats/validation.md et figures V2–V4        (~10 s)
-make performances           # section 4 : resultats/performances.md et figures P1–P4      (~1 min)
+make performances           # section 4 : resultats/performances.md et figures P1–P4      (~2–3 min)
 make application            # section 5 : resultats/application.md et figures A1–A6       (~2 min)
 make clean                  # supprime les fichiers compilés et les caches Python
 ```
@@ -92,7 +92,7 @@ Le classifieur choisit toujours parmi les scripteurs connus ; un écart relatif 
 | `src/3qrBidiagonale.c` | **étape 3** : `givens`, `decalageWilkinson`, déflation absolue, cas $d_k = 0$ et pas de Golub–Kahan |
 | `src/4svd.c` | **`svd`** : validation des arguments, aiguillage réel/complexe, cas $m < n$ via $A^*$, aiguillage QR préalable, **étape 4** (signes, tri, assemblage) |
 | `tests/test_svd.c` | programme de test officiel de l'énoncé (section 7), inchangé |
-| `tests/test_etapes.c` | 48 tests unitaires couvrant chaque étape, les cas particuliers et le chemin réel |
+| `tests/test_etapes.c` | 51 tests unitaires couvrant chaque étape, les cas particuliers et le chemin réel |
 | `tests/bench_svd.c` | mesure des temps par étape en C (valeurs seules et SVD complète) |
 | `scripts/interface.py` | interface Python (`ctypes`) vers `libsvd` (stockage Fortran par colonnes) |
 | `scripts/outils.py` | générateurs de matrices de test et métriques d'erreur de la section 4 |
