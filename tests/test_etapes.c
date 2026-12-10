@@ -349,6 +349,67 @@ static void testsSVD(void)
     for (int k = 0; k < 36; ++k) dif = fmax(dif, cabs(Va[k] - Vc[k]));
     verifier(dif == 0.0, "svd : U seul / V seul identiques a la SVD complete", dif);
     free(A);
+
+    /* Arguments non finis : NaN ou inf -> -1. */
+    {
+        double complex N[4] = {1, 2, NAN, 4}, F[4] = {1, INFINITY * I, 3, 4};
+        double sN[2];
+        verifier(svd(2, 2, N, 2, sN, NULL, 0, NULL, 0) == -1
+                 && svd(2, 2, F, 2, sN, NULL, 0, NULL, 0) == -1,
+                 "svd : NaN ou inf en entree -> -1", 0.0);
+    }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Chemin reel (A a parties imaginaires nulles) contre chemin complexe.    */
+/* ---------------------------------------------------------------------- */
+static void testCheminReel(int m, int n, const char *nom)
+{
+    int p = m < n ? m : n;
+    double complex *A = matriceAleatoire(m, n, 0);
+    double *sR = malloc(p * sizeof *sR), *sC = malloc(p * sizeof *sC);
+    double complex *U = malloc((size_t)m * p * sizeof *U), *V = malloc((size_t)n * p * sizeof *V);
+    double complex *UC = malloc((size_t)m * p * sizeof *UC), *VC = malloc((size_t)n * p * sizeof *VC);
+    int st1 = svd(m, n, A, m, sR, U, m, V, n);
+    int reel = svdDernierReel;
+    svdCheminReel = 0;
+    int st2 = svd(m, n, A, m, sC, UC, m, VC, n);
+    int complexe = !svdDernierReel;
+    svdCheminReel = 1;
+    double ds = 0.0, im = 0.0;
+    for (int k = 0; k < p; ++k) ds = fmax(ds, fabs(sR[k] - sC[k]));
+    for (size_t k = 0; k < (size_t)m * p; ++k) im = fmax(im, fabs(cimag(U[k])));
+    for (size_t k = 0; k < (size_t)n * p; ++k) im = fmax(im, fabs(cimag(V[k])));
+    double rel = residu(m, n, A, m, sR, U, m, V, n) / normeF(m, n, A, m);
+    double eu = ecartOrthonormal(m, p, U, m), ev = ecartOrthonormal(n, p, V, n);
+    double val = fmax(fmax(rel, eu), ev);
+    verifier(st1 == 0 && st2 == 0 && reel && complexe && im == 0.0
+             && ds <= 100 * EPS * sR[0] && val < 1e-13, nom, fmax(val, ds / sR[0]));
+    free(A); free(sR); free(sC); free(U); free(V); free(UC); free(VC);
+}
+
+static void testsCheminReel(void)
+{
+    testCheminReel(30, 30, "reel : 30x30, sigma = chemin complexe, U et V reels");
+    testCheminReel(40, 25, "reel : 40x25 (m > n)");
+    testCheminReel(25, 40, "reel : 25x40 (m < n, via A^T)");
+    testCheminReel(400, 20, "reel : 400x20 (QR prealable)");
+    testCheminReel(20, 400, "reel : 20x400 (QR prealable sur A^T)");
+    testCheminReel(9, 1, "reel : une seule colonne 9x1");
+    testCheminReel(1, 9, "reel : une seule ligne 1x9");
+
+    /* U seul ou V seul, chemin reel : memes vecteurs que la SVD complete. */
+    double complex *A = matriceAleatoire(9, 6, 0);
+    double sa[6], sb[6], sc[6];
+    double complex Ua[54], Va[36], Ub[54], Vc[36];
+    svd(9, 6, A, 9, sa, Ua, 9, Va, 6);
+    svd(9, 6, A, 9, sb, Ub, 9, NULL, 0);
+    svd(9, 6, A, 9, sc, NULL, 0, Vc, 6);
+    double dif = 0.0;
+    for (int k = 0; k < 54; ++k) dif = fmax(dif, cabs(Ua[k] - Ub[k]));
+    for (int k = 0; k < 36; ++k) dif = fmax(dif, cabs(Va[k] - Vc[k]));
+    verifier(dif == 0.0, "reel : U seul / V seul identiques a la SVD complete", dif);
+    free(A);
 }
 
 int main(void)
@@ -365,6 +426,8 @@ int main(void)
     testsQR();
     printf("=== Fonction svd ===\n");
     testsSVD();
+    printf("=== Chemin reel ===\n");
+    testsCheminReel();
     printf(echec ? "\nCERTAINS TESTS ONT ECHOUE\n" : "\nTous les tests sont passes.\n");
     return echec;
 }

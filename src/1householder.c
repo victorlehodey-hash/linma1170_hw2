@@ -211,6 +211,8 @@ void appliquerQB(int m, int n, const double complex *W,
      * pendant que x est dans le cache. */
     for (int kfin = n - 1; kfin >= 0; kfin -= TAILLE_BLOC) {
         int kdeb = kfin - TAILLE_BLOC + 1 < 0 ? 0 : kfin - TAILLE_BLOC + 1;
+        /* Colonnes de X independantes : paralleles si compile avec OMP=1. */
+        #pragma omp parallel for schedule(static)
         for (int j = 0; j < nc; ++j) {
             double complex *x = X + (size_t)j * ldx;
             for (int k = kfin; k >= kdeb; --k)
@@ -234,6 +236,8 @@ void appliquerPB(int m, int n, const double complex *W,
             int l = n - k - 1;
             for (int j = 1; j < l; ++j) v[j] = W[k + (size_t)(k + 1 + j) * m];
         }
+        /* Colonnes de X independantes : paralleles si compile avec OMP=1. */
+        #pragma omp parallel for schedule(static)
         for (int j = 0; j < nc; ++j) {
             double complex *x = X + (size_t)j * ldx;
             for (int k = kfin; k >= kdeb; --k)
