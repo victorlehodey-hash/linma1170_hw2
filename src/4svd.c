@@ -3,10 +3,12 @@
 #define _POSIX_C_SOURCE 199309L
 #endif
 
+#include <math.h>
 #include <stdlib.h>
 #include "svd.h"
 #include "0chrono.h"
 #include "1householder.h"
+#include "1householderReel.h"
 #include "2bidiagReelle.h"
 #include "3qrBidiagonale.h"
 
@@ -17,6 +19,10 @@
  *   etape 2  B = D_L Btilde D_R^*, Btilde reelle   (2bidiagReelle.c)
  *   etape 3  Btilde = U_B Sigma V_B^T        (3qrBidiagonale.c)
  *   etape 4  signes, tri, U = Q_B D_L U_B, V = P_B D_R V_B   (ici)
+ *
+ * Si A est reelle (parties imaginaires toutes nulles), les etapes 1 et 4 se
+ * font en arithmetique reelle (svdReel, 1householderReel.c), environ 2 fois
+ * plus vite ; svdCheminReel = 0 force le chemin complexe.
  *
  * Si m < n, on applique l'algorithme a A^* = V Sigma U^* (n x m, n > m) et on
  * echange les roles de U et V : il suffit d'echanger les pointeurs de sortie.
@@ -183,6 +189,157 @@ fin:
     return statut;
 }
 
+/* ====================================================================== */
+/* Chemin reel : A reelle (toutes les parties imaginaires nulles).          */
+/* Memes etapes, en arithmetique reelle (1householderReel.c). Les sorties   */
+/* U et V restent des tableaux complexes (parties imaginaires nulles).      */
+/* ====================================================================== */
+
+int svdCheminReel = 1;
+int svdDernierReel = 0;
+
+/* Etapes 1 a 4 sur W reelle (mm x nn, mm >= nn, ldw = mm), ecrasee.
+ * Ur (mm x nn, ldur) et Vr (nn x nn, ldvr) reelles, ou NULL. */
+static int golubKahanReinschReel(int mm, int nn, double *W, double *s,
+                                 double *Ur, int ldur, double *Vr, int ldvr, double t0)
+{
+    size_t tailleTampon = (size_t)TAILLE_BLOC * nn > (size_t)mm ? (size_t)TAILLE_BLOC * nn : (size_t)mm;
+    double *tampon = malloc(tailleTampon * sizeof *tampon);
+    double *w1G = malloc((size_t)nn * sizeof *w1G), *w1D = malloc((size_t)nn * sizeof *w1D);
+    double *betaG = malloc((size_t)nn * sizeof *betaG), *betaD = malloc((size_t)nn * sizeof *betaD);
+    double *pi = malloc((size_t)nn * sizeof *pi), *chi = malloc((size_t)nn * sizeof *chi);
+    double *d = malloc((size_t)nn * sizeof *d), *e = malloc((size_t)nn * sizeof *e);
+    double *UB = (Ur != NULL) ? identite(nn) : NULL;
+    double *VB = (Vr != NULL) ? identite(nn) : NULL;
+    int statut = 2;
+    if (!tampon || !w1G || !w1D || !betaG || !betaD || !pi || !chi || !d || !e
+        || (Ur != NULL && !UB) || (Vr != NULL && !VB))
+        goto fin;
+
+    /* Etape 1 */
+    bidiagonaliserReel(mm, nn, W, w1G, betaG, w1D, betaD, tampon);
+    double t1 = chrono();
+
+    /* Etape 2 : pour une bidiagonale reelle, pi_k et chi_k valent +-1 :
+     * pi_k = signe(d_k) chi_k, chi_{k+1} = pi_k signe(e_k). */
+    double chik = 1.0;
+    for (int k = 0; k < nn; ++k) {
+        double dk = W[k + (size_t)k * mm];
+        double pik = (dk < 0.0) ? -chik : chik;
+        chi[k] = chik;
+        pi[k] = pik;
+        d[k] = fabs(dk);
+        if (k + 1 < nn) {
+            double ek = W[k + (size_t)(k + 1) * mm];
+            e[k] = fabs(ek);
+            chik = (ek == 0.0) ? 1.0 : (ek < 0.0 ? -pik : pik);
+        } else {
+            e[k] = 0.0;
+        }
+    }
+    double t2 = chrono();
+
+    /* Etape 3 (inchangee) */
+    if (qrBidiagonale(nn, d, e, UB, VB, PAS_MAX_PAR_VALEUR * nn,
+                      &statsSVD.nbPas, &statsSVD.nbDiagNulle) != 0) {
+        statut = 1;
+        goto fin;
+    }
+    double t3 = chrono();
+
+    /* Etape 4 */
+    signesEtTri(nn, d, UB, VB);
+    for (int k = 0; k < nn; ++k) s[k] = d[k];
+    if (Ur != NULL) {
+        for (int j = 0; j < nn; ++j) {
+            double *u = Ur + (size_t)j * ldur;
+            for (int i = 0; i < nn; ++i) u[i] = pi[i] * UB[i + (size_t)j * nn];
+            for (int i = nn; i < mm; ++i) u[i] = 0.0;
+        }
+        appliquerQBReel(mm, nn, W, w1G, betaG, Ur, ldur, nn);
+    }
+    if (Vr != NULL) {
+        for (int j = 0; j < nn; ++j) {
+            double *v = Vr + (size_t)j * ldvr;
+            for (int i = 0; i < nn; ++i) v[i] = chi[i] * VB[i + (size_t)j * nn];
+        }
+        appliquerPBReel(mm, nn, W, w1D, betaD, Vr, ldvr, nn, tampon);
+    }
+    double t4 = chrono();
+
+    statsSVD.tempsBidiag = t1 - t0;
+    statsSVD.tempsReelle = t2 - t1;
+    statsSVD.tempsQR = t3 - t2;
+    statsSVD.tempsAssemblage = t4 - t3;
+    statut = 0;
+
+fin:
+    free(tampon); free(w1G); free(w1D); free(betaG); free(betaD);
+    free(pi); free(chi); free(d); free(e); free(UB); free(VB);
+    return statut;
+}
+
+/* svd() pour A reelle : meme organisation que le chemin complexe (A^* si
+ * m < n, QR prealable si m >> n), puis copie de U et V dans les sorties. */
+static int svdReel(int m, int n, const double complex *A, int lda, double *s,
+                   double complex *U, int ldu, double complex *V, int ldv, double t0)
+{
+    const int transpose = (m < n);
+    const int mm = transpose ? n : m, nn = transpose ? m : n;
+    double complex *Uc = transpose ? V : U;
+    double complex *Vc = transpose ? U : V;
+    const int lduc = transpose ? ldv : ldu, ldvc = transpose ? ldu : ldv;
+
+    double *W = malloc((size_t)mm * nn * sizeof *W);
+    double *Ur = (Uc != NULL) ? malloc((size_t)mm * nn * sizeof *Ur) : NULL;
+    double *Vr = (Vc != NULL) ? malloc((size_t)nn * nn * sizeof *Vr) : NULL;
+    int statut = 2;
+    if (!W || (Uc != NULL && !Ur) || (Vc != NULL && !Vr)) goto fin;
+
+    if (!transpose) {
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < m; ++i) W[i + (size_t)j * mm] = creal(A[i + (size_t)j * lda]);
+    } else {
+        for (int j = 0; j < n; ++j)          /* A^* = A^T pour A reelle */
+            for (int i = 0; i < m; ++i) W[j + (size_t)i * mm] = creal(A[i + (size_t)j * lda]);
+    }
+
+    const double seuilQR = (Uc == NULL) ? SEUIL_QR_VALEURS : SEUIL_QR_VECTEURS;
+    if (nn > 1 && mm >= seuilQR * nn) {
+        double *w1Q = malloc((size_t)nn * sizeof *w1Q);
+        double *betaQ = malloc((size_t)nn * sizeof *betaQ);
+        double *R = calloc((size_t)nn * nn, sizeof *R);
+        if (w1Q && betaQ && R) {
+            factoriserQRReel(mm, nn, W, w1Q, betaQ);
+            for (int j = 0; j < nn; ++j)
+                for (int i = 0; i <= j; ++i) R[i + (size_t)j * nn] = W[i + (size_t)j * mm];
+            statut = golubKahanReinschReel(nn, nn, R, s, Ur, mm, Vr, nn, t0);
+            if (statut == 0 && Ur != NULL) {
+                double tA = chrono();
+                for (int j = 0; j < nn; ++j)
+                    for (int i = nn; i < mm; ++i) Ur[i + (size_t)j * mm] = 0.0;
+                appliquerQBReel(mm, nn, W, w1Q, betaQ, Ur, mm, nn);
+                statsSVD.tempsAssemblage += chrono() - tA;
+            }
+        }
+        free(w1Q); free(betaQ); free(R);
+    } else {
+        statut = golubKahanReinschReel(mm, nn, W, s, Ur, mm, Vr, nn, t0);
+    }
+
+    if (statut == 0) {
+        if (Uc != NULL)
+            for (int j = 0; j < nn; ++j)
+                for (int i = 0; i < mm; ++i) Uc[i + (size_t)j * lduc] = Ur[i + (size_t)j * mm];
+        if (Vc != NULL)
+            for (int j = 0; j < nn; ++j)
+                for (int i = 0; i < nn; ++i) Vc[i + (size_t)j * ldvc] = Vr[i + (size_t)j * nn];
+    }
+fin:
+    free(W); free(Ur); free(Vr);
+    return statut;
+}
+
 int svd(int m, int n, const double complex *A, int lda,
         double *s,
         double complex *U, int ldu,
@@ -194,6 +351,18 @@ int svd(int m, int n, const double complex *A, int lda,
 
     double t0 = chrono();
     statsSVD = (StatsSVD){0};
+
+    /* Entree non finie (NaN, inf) : on refuse plutot que de renvoyer des NaN.
+     * Dans la meme passe : A est-elle reelle ? */
+    int reelle = 1;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < m; ++i) {
+            double complex a = A[i + (size_t)j * lda];
+            if (!isfinite(creal(a)) || !isfinite(cimag(a))) return -1;
+            if (cimag(a) != 0.0) reelle = 0;
+        }
+    svdDernierReel = reelle && svdCheminReel;
+    if (svdDernierReel) return svdReel(m, n, A, lda, s, U, ldu, V, ldv, t0);
 
     /* Cas m < n : on travaille sur A^*, les sorties sont echangees. */
     const int transpose = (m < n);

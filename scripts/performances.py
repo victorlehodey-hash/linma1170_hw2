@@ -5,6 +5,10 @@ Produit resultats/performances.md et resultats/figures/P*.png :
   P2 : repartition du temps entre les etapes ;
   P3 : nombre de pas de Golub-Kahan par valeur singuliere ;
   P4 : cout lineaire en m a n fixe (O(m n^2)).
+LAPACK gesdd (= numpy.linalg.svd) utilise diviser pour regner sur la
+bidiagonale ; gesvd (scipy, si installe) utilise, comme nous, l'iteration QR
+de Golub-Kahan : c'est la comparaison a algorithme egal. Le chemin reel de
+svd (matrices a parties imaginaires nulles) est mesure a part.
 LAPACK est limite a un seul coeur pour une comparaison equitable (notre code est
 sequentiel). Usage : make && python3 scripts/performances.py
 """
@@ -23,6 +27,11 @@ import numpy as np
 
 import interface
 from outils import gaussienne
+
+try:                                     # gesvd : meme algorithme que le notre
+    import scipy.linalg as sla
+except ImportError:
+    sla = None
 
 RES = Path(__file__).resolve().parent.parent / "resultats"
 FIG = RES / "figures"
@@ -55,11 +64,18 @@ def mesurerTailles(tailles):
         tV = chronoStats(lambda: interface.svd(A, vecteurs=False))
         tL = chronoStats(lambda: np.linalg.svd(A, full_matrices=False))
         tLv = chronoStats(lambda: np.linalg.svd(A, compute_uv=False))
+        tG = (chronoStats(lambda: sla.svd(A, full_matrices=False, lapack_driver="gesvd"))
+              if sla is not None else np.nan)
+        Ar = np.ascontiguousarray(A.real)
+        tR = chronoStats(lambda: interface.svd(Ar))
+        tLR = chronoStats(lambda: np.linalg.svd(Ar, full_matrices=False))
         lignes.append(dict(n=n, complete=tC, valeurs=tV, lapack=tL, lapackValeurs=tLv,
+                           gesvd=tG, reelle_complete=tR, lapackReelle=tLR,
                            bidiag=st["bidiag"], reelle=st["reelle"], qr=st["qr"],
                            assemblage=st["assemblage"], pas=st["nbPas"]))
         print(f"n = {n:5d} : complete {tC:7.3f} s, valeurs {tV:7.3f} s, "
-              f"LAPACK {tL:7.3f} s / {tLv:7.3f} s, pas/n = {st['nbPas'] / n:.2f}")
+              f"LAPACK {tL:7.3f} s / {tLv:7.3f} s, gesvd {tG:7.3f} s, "
+              f"reelle {tR:7.3f} s (LAPACK {tLR:7.3f} s), pas/n = {st['nbPas'] / n:.2f}")
     return lignes
 
 
@@ -80,6 +96,9 @@ def figures(L):
     ax.loglog(n, tv, "s-", label="notre svd, valeurs seules")
     ax.loglog(n, tl, "o--", alpha=0.7, label="LAPACK (numpy, 1 cœur), U et V")
     ax.loglog(n, tlv, "s--", alpha=0.7, label="LAPACK, valeurs seules")
+    tg = np.array([l["gesvd"] for l in L])
+    if np.all(np.isfinite(tg)):
+        ax.loglog(n, tg, "^--", alpha=0.7, label="LAPACK gesvd (QR, comme nous), U et V")
     ax.loglog(n, tc[-1] * (n / n[-1]) ** 3, "k:", label="pente 3")
     ax.set_xlabel("n (matrices n × n complexes)")
     ax.set_ylabel("temps (s)")
@@ -145,16 +164,25 @@ if __name__ == "__main__":
     ms, tm = coutEnM()
     md = ["# Performances (section 4)\n",
           "Matrices carrées complexes aléatoires, meilleur temps sur 3 essais. LAPACK = "
-          "`numpy.linalg.svd` limité à 1 cœur (notre code est séquentiel).\n",
+          "`numpy.linalg.svd` (gesdd, diviser pour régner) limité à 1 cœur (notre code est séquentiel). "
+          "gesvd = `scipy.linalg.svd(..., lapack_driver='gesvd')`, qui utilise comme nous l'itération QR "
+          "de Golub–Kahan : c'est la comparaison à algorithme égal.\n",
           f"Machine : {platform.platform()}, Python {platform.python_version()}, numpy {np.__version__}.\n",
           "| n | complète (s) | valeurs seules (s) | rapport | LAPACK complète (s) | LAPACK valeurs (s) "
-          "| notre / LAPACK | 1. bidiag | 2. réelle | 3. QR | 4. assemblage | pas GK / σ |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+          "| notre / LAPACK | gesvd complète (s) | notre / gesvd | 1. bidiag | 2. réelle | 3. QR | 4. assemblage | pas GK / σ |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for l in L:
         md.append(f"| {l['n']} | {l['complete']:.3f} | {l['valeurs']:.3f} | "
                   f"{l['complete'] / l['valeurs']:.1f} | {l['lapack']:.3f} | {l['lapackValeurs']:.3f} | "
-                  f"{l['complete'] / l['lapack']:.1f} | {l['bidiag']:.3f} | {l['reelle']:.4f} | "
+                  f"{l['complete'] / l['lapack']:.1f} | {l['gesvd']:.3f} | {l['complete'] / l['gesvd']:.2f} | "
+                  f"{l['bidiag']:.3f} | {l['reelle']:.4f} | "
                   f"{l['qr']:.3f} | {l['assemblage']:.3f} | {l['pas'] / l['n']:.2f} |")
+    md += ["", "## Matrices réelles (chemin réel de svd)\n",
+           "| n | notre svd complète, A complexe (s) | notre svd complète, A réelle (s) | gain | LAPACK réelle (s) |",
+           "|---|---|---|---|---|"]
+    for l in L:
+        md.append(f"| {l['n']} | {l['complete']:.3f} | {l['reelle_complete']:.3f} | "
+                  f"{l['complete'] / l['reelle_complete']:.1f} | {l['lapackReelle']:.3f} |")
     md += ["", f"Pente log-log (4 plus grandes tailles) : SVD complète {pc:.2f}, valeurs seules {pv:.2f}.",
            "", f"Coût en m à n = 200 (P4) : " + ", ".join(f"m = {m} : {t:.3f} s" for m, t in zip(ms, tm)), ""]
     (RES / "performances.md").write_text("\n".join(md), encoding="utf-8")

@@ -32,6 +32,13 @@ typedef struct {
 
 extern StatsSVD statsSVD;
 
+/* 1 (defaut) : une matrice dont toutes les parties imaginaires sont nulles est
+ * traitee en arithmetique reelle (environ 3 fois plus rapide). 0 : toujours en
+ * complexe (utile pour comparer les deux chemins, section 4). */
+extern int svdCheminReel;
+/* 1 si le dernier appel a svd() a pris le chemin reel. */
+extern int svdDernierReel;
+
 /* Acces aux statistiques depuis Python (ctypes). */
 void lireStatsSVD(double temps[4], int compteurs[2]);
 

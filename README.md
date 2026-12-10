@@ -8,6 +8,16 @@ l'algorithme de Golub–Kahan–Reinsch, sans BLAS ni LAPACK :
 3. **Étape 3** : itération QR implicite de Golub–Kahan en arithmétique réelle (mise à l'échelle par $\Vert{}B\Vert{}_\infty$, décalage de Wilkinson, déflation absolue, traitement du cas $d_k = 0$) ;
 4. **Étape 4** : gestion du cas $m < n$ via $A^*$, signes, tri décroissant et assemblage par blocs de $U$ et $V$ (omis si `U == NULL` ou `V == NULL`).
 
+**Chemin réel.** Si toutes les parties imaginaires de $A$ sont nulles, les étapes 1 et 4 se font en
+arithmétique réelle (`src/1householderReel.c`) : à $n = 1000$, la bidiagonalisation est environ 2 fois
+plus rapide et l'assemblage 1,7 fois. Les étapes 2 et 3 étaient déjà réelles. Les sorties restent des
+tableaux complexes, à parties imaginaires nulles. La variable globale `svdCheminReel = 0` force le
+chemin complexe, pour comparer les deux.
+
+**Comparaison à LAPACK.** `numpy.linalg.svd` appelle `gesdd` (diviser pour régner sur la bidiagonale).
+L'algorithme de LAPACK le plus proche du nôtre est `gesvd`, qui utilise aussi l'itération QR de
+Golub–Kahan (`scipy.linalg.svd(..., lapack_driver="gesvd")`). `make performances` mesure les deux.
+
 **Application :** identification du scripteur d'un texte manuscrit par sous-espaces SVD (méthode
 d'Eldén), testée sur nos propres pages manuscrites. Les tableaux et figures générés se trouvent
 dans [`resultats/`](resultats/).
@@ -15,13 +25,16 @@ dans [`resultats/`](resultats/).
 ## Démarrage rapide
 
 Dépendances : un compilateur C99 (`gcc` ou `clang`), `make`, Python 3 avec `numpy`, `matplotlib` et
-`Pillow` (`pip install numpy matplotlib pillow`).
+`Pillow` (`pip install numpy matplotlib pillow`). `scipy` est facultatif : s'il est installé,
+`make performances` ajoute la comparaison avec LAPACK `gesvd`. Pour `OMP=1` sous macOS avec `clang`,
+il faut `libomp` (`brew install libomp`).
 
 ```bash
 make                        # compile libsvd.so (ou libsvd.dylib sur macOS) + bin/test_svd, bin/test_etapes, bin/bench_svd
 make clean && make NATIVE=1 # idem avec -march=native (plus rapide, non portable)
-make test                   # 39 tests unitaires (par étape et cas limites) + programme de test de l'énoncé
-make bench                  # temps par étape en C seul (n = 100 ... 1000)
+make clean && make OMP=1    # assemblage de U et V en parallele (OpenMP) ; OMP_NUM_THREADS fixe le nombre de coeurs
+make test                   # 48 tests unitaires (par étape et cas limites) + programme de test de l'énoncé
+make bench                  # temps par étape en C seul (n = 100 ... 1000), matrices complexes puis réelles
 make validation             # section 4 : resultats/validation.md et figures V2–V4        (~10 s)
 make performances           # section 4 : resultats/performances.md et figures P1–P4      (~1 min)
 make application            # section 5 : resultats/application.md et figures A1–A6       (~2 min)
@@ -74,11 +87,12 @@ Le classifieur choisit toujours parmi les scripteurs connus ; un écart relatif 
 | `include/svd.h` | signature imposée de `svd`, codes de retour, structure `StatsSVD` |
 | `include/0chrono.h` | horloge monotone (`clock_gettime`) pour mesurer chaque étape |
 | `src/1householder.c` | **étape 1** : réflecteurs complexes normalisés, `factoriserQR` ($m \gg n$), `bidiagonaliser`, `appliquerQB` et `appliquerPB` |
+| `src/1householderReel.c` | **étape 1, chemin réel** : mêmes fonctions en arithmétique réelle, utilisées quand $A$ est réelle |
 | `src/2bidiagReelle.c` | **étape 2** : phases unitaires $\pi_k, \chi_k$ ($D_L, D_R$) rendant $B$ réelle positive |
 | `src/3qrBidiagonale.c` | **étape 3** : `givens`, `decalageWilkinson`, déflation absolue, cas $d_k = 0$ et pas de Golub–Kahan |
-| `src/4svd.c` | **`svd`** : validation des arguments, cas $m < n$ via $A^*$, aiguillage QR préalable, **étape 4** (signes, tri, assemblage) |
+| `src/4svd.c` | **`svd`** : validation des arguments, aiguillage réel/complexe, cas $m < n$ via $A^*$, aiguillage QR préalable, **étape 4** (signes, tri, assemblage) |
 | `tests/test_svd.c` | programme de test officiel de l'énoncé (section 7), inchangé |
-| `tests/test_etapes.c` | 39 tests unitaires couvrant chaque étape et les cas particuliers |
+| `tests/test_etapes.c` | 48 tests unitaires couvrant chaque étape, les cas particuliers et le chemin réel |
 | `tests/bench_svd.c` | mesure des temps par étape en C (valeurs seules et SVD complète) |
 | `scripts/interface.py` | interface Python (`ctypes`) vers `libsvd` (stockage Fortran par colonnes) |
 | `scripts/outils.py` | générateurs de matrices de test et métriques d'erreur de la section 4 |
@@ -104,6 +118,6 @@ et verticales de plus de 2 cm) sont effacées, sans couper les traits d'écritur
 ## Codes de retour de `svd`
 
 - `0` : succès ;
-- `-1` : arguments invalides ($m < 1$, $n < 1$, `A == NULL`, `s == NULL`, `lda < m`, `ldu < m` si `U != NULL`, `ldv < n` si `V != NULL`) ;
+- `-1` : arguments invalides ($m < 1$, $n < 1$, `A == NULL`, `s == NULL`, `lda < m`, `ldu < m` si `U != NULL`, `ldv < n` si `V != NULL`, ou un coefficient de $A$ non fini : NaN ou infini) ;
 - `1` : non-convergence au-delà de $30 \cdot \min(m, n)$ pas de Golub–Kahan ;
 - `2` : échec d'allocation mémoire.
