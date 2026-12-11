@@ -4,8 +4,6 @@ Uniquement numpy et Pillow. Etapes :
   1. lirePage      : PDF de Genius Scan (une image JPEG par page) ou image -> niveaux de gris,
                      reechantillonnee a une echelle physique commune (DPI points par pouce) ;
   2. binariser     : fond normalise localement (eclairage), puis seuil d'Otsu (encre = 1) ;
-     enleverGrille : efface les longues droites horizontales et verticales (feuille a carreaux
-                     ou lignee, marge, soulignements) et rebouche les traits qu'elles coupaient ;
   3. normaliserTrait : squelette (amincissement de Zhang-Suen) puis epaississement a une
                      epaisseur fixe, pour que le classifieur ne reconnaisse pas le stylo ;
   4. lignesDeTexte : segmentation en lignes par profil horizontal ;
@@ -124,27 +122,6 @@ def _longueurSuitesH(B):
     ident = np.cumsum(debuts.ravel()).reshape(H, W)      # numero de suite (lignes separees)
     taille = np.bincount(ident[B], minlength=ident.max() + 1)
     return np.where(B, taille[ident], 0)
-
-
-def enleverGrille(encre, longueur=120, epaisseur=4):
-    """Efface les lignes d'une feuille a carreaux ou lignee (et marge, soulignements).
-
-    1. Droites : suites quasi horizontales (ou verticales) d'au moins longueur pixels (2 cm a
-       150 DPI, plus long que tout trait d'une lettre).
-    2. Sur une droite horizontale, un pixel n'est efface que si l'encre y est mince dans le sens
-       vertical (au plus epaisseur pixels, soit 0,7 mm) : c'est la ligne seule. Un trait
-       d'ecriture qui la croise prolonge l'encre au-dessus ou au-dessous ; il est conserve. Idem
-       pour les droites verticales. L'epaisseur est mesuree sans l'autre famille de droites, pour
-       que les croisements de la grille soient effaces aussi."""
-    dH = _longuesSuitesH(encre, longueur)
-    dV = _longuesSuitesH(encre.T, longueur).T
-    if not (dH.any() or dV.any()):
-        return encre
-    minceV = _longueurSuitesH((encre & ~dV).T).T <= epaisseur    # epaisseur verticale
-    minceH = _longueurSuitesH(encre & ~dH) <= epaisseur          # epaisseur horizontale
-    effacer = (dH & dV) | (dH & minceV) | (dV & minceH)
-    return encre & ~effacer
-
 
 # ---------------------------------------------------------------------------
 # 3. Normalisation de l'epaisseur du trait
@@ -325,6 +302,5 @@ def pagesApprentissage(dossier):
 
 def pretraiter(chemin, normaliser=True):
     """Page -> (image binaire utilisee, liste des lignes (centre, haut, bas))."""
-    encre = enleverGrille(binariser(lirePage(chemin)))
     image = normaliserTrait(encre) if normaliser else encre
     return image, lignesDeTexte(encre)
