@@ -26,13 +26,11 @@ dans [`resultats/`](resultats/).
 
 Dépendances : un compilateur C99 (`gcc` ou `clang`), `make`, Python 3 avec `numpy`, `matplotlib` et
 `Pillow` (`pip install numpy matplotlib pillow`). `scipy` est facultatif : s'il est installé,
-`make performances` ajoute la comparaison avec LAPACK `gesvd`. Pour `OMP=1` sous macOS avec `clang`,
-il faut `libomp` (`brew install libomp`).
+`make performances` ajoute la comparaison avec LAPACK `gesvd`.
 
 ```bash
 make                        # compile libsvd.so (ou libsvd.dylib sur macOS) + bin/test_svd, bin/test_etapes, bin/bench_svd
 make clean && make NATIVE=1 # idem avec -march=native (plus rapide, non portable)
-make clean && make OMP=1    # assemblage de U et V en parallèle (OpenMP) ; OMP_NUM_THREADS fixe le nombre de cœurs
 make test                   # 51 tests unitaires (par étape et cas limites) + programme de test de l'énoncé
 make bench                  # temps par étape en C seul (n = 100 ... 1000), matrices complexes puis réelles
 make validation             # section 4 : resultats/validation.md et figures V2–V4        (~10 s)
