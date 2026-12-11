@@ -1,6 +1,6 @@
 # Application – qui a écrit ? (identification du scripteur par sous-espaces SVD)
 
-Machine : Linux-6.18.44-fc-v1478-x86_64-with-glibc2.39, numpy 2.5.3.
+Machine : Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39, numpy 1.26.4.
 
 Fenêtres 48×96 pixels à 150 points par pouce (8 mm × 16 mm), pas de 8 pixels, réduites en 16×32 : vecteurs de R^512.
 
@@ -15,10 +15,10 @@ Fenêtres 48×96 pixels à 150 points par pouce (8 mm × 16 mm), pas de 8 pixels
 
 | Scripteur | D_i | max|Δσ|/σ₁ | ‖P_k − P_k^ref‖₂ (k = 16) | σ_k/σ_{k+1} | notre svd (s) | numpy (s) |
 |---|---|---|---|---|---|---|
-| Henry | 512×1276 | 9.5e-16 | 1.7e-14 | 1.023 | 0.39 | 0.25 |
-| Jean | 512×1708 | 8.4e-16 | 1.0e-13 | 1.008 | 0.35 | 0.31 |
-| Jerome | 512×930 | 1.0e-15 | 1.9e-14 | 1.027 | 0.28 | 0.20 |
-| Victor | 512×1515 | 1.3e-15 | 6.4e-14 | 1.005 | 0.33 | 0.30 |
+| Henry | 512×1276 | 1.1e-15 | 1.7e-14 | 1.023 | 1.14 | 0.73 |
+| Jean | 512×1708 | 9.3e-16 | 1.0e-13 | 1.008 | 1.10 | 0.97 |
+| Jerome | 512×930 | 1.0e-15 | 1.8e-14 | 1.027 | 0.76 | 0.58 |
+| Victor | 512×1515 | 1.4e-15 | 2.5e-14 | 1.005 | 0.95 | 0.84 |
 
 ## Test 1 – texte libre : exactitude équilibrée selon k (validation croisée, 5 plis)
 
