@@ -169,9 +169,6 @@ Retenues (les points 1 à 13 s'appuient sur le cours) :
     4 additions réelles, et un complexe occupe deux fois plus de mémoire. Gain mesuré sur la SVD complète :
     ≈ ×2 (bidiagonalisation ≈ ×2, assemblage ≈ ×1,7). L'accumulation des rotations (étape 3), réelle dans les deux cas,
     ne change pas et devient la plus grande part du temps. Les matrices de l'application sont réelles.
-16. **OpenMP** (`make OMP=1`) : pendant l'assemblage, les colonnes de U (et de V) sont indépendantes ; la
-    boucle sur les colonnes est parallélisée (≈ ×1,8 sur l'assemblage avec 2 cœurs). Désactivé par défaut,
-    pour comparer à LAPACK sur un cœur.
 
 Effet des points 9 à 11 (n = 1000, même machine, même compilateur, meilleur de 3) : avec gcc 13, la
 SVD complète prend 4,6 s avec ces optimisations et 5,7 s sans (×1,2), les valeurs seules 1,4 s contre

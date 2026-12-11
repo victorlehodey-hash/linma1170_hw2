@@ -9,15 +9,6 @@ ifeq ($(NATIVE),1)
 CFLAGS += -march=native
 endif
 
-# make OMP=1 : assemblage de U et V en parallele (OpenMP). Par defaut le code
-# reste sequentiel, pour une comparaison equitable avec LAPACK sur 1 coeur.
-ifeq ($(OMP),1)
-CFLAGS += -fopenmp
-LDLIBS += -fopenmp
-else
-CFLAGS += -Wno-unknown-pragmas
-endif
-
 # Bibliotheque partagee pour Python (ctypes, comme dans TP_CSR/interface.py)
 ifeq ($(shell uname),Darwin)
 LIBSVD  = libsvd.dylib

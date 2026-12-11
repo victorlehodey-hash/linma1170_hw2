@@ -7,7 +7,7 @@
  * Etape 1 en arithmetique reelle : meme algorithme que 1householder.c, ou
  * les conjugues disparaissent et la phase e^{i arg x_0} devient le signe de x_0.
  * Memes optimisations : passe fusionnee G_k / H_{k+1} et assemblage par
- * blocs de TAILLE_BLOC reflecteurs (et OpenMP si compile avec OMP=1).
+ * blocs de TAILLE_BLOC reflecteurs.
  */
 
 /* s = w^T x (deux accumulateurs). */
@@ -137,8 +137,6 @@ void appliquerQBReel(int m, int n, const double *W,
 {
     for (int kfin = n - 1; kfin >= 0; kfin -= TAILLE_BLOC) {
         int kdeb = kfin - TAILLE_BLOC + 1 < 0 ? 0 : kfin - TAILLE_BLOC + 1;
-        /* Colonnes de X independantes : paralleles si compile avec OMP=1. */
-        #pragma omp parallel for schedule(static)
         for (int j = 0; j < nc; ++j) {
             double *x = X + (size_t)j * ldx;
             for (int k = kfin; k >= kdeb; --k)
@@ -159,8 +157,6 @@ void appliquerPBReel(int m, int n, const double *W,
             int l = n - k - 1;
             for (int j = 1; j < l; ++j) v[j] = W[k + (size_t)(k + 1 + j) * m];
         }
-        /* Colonnes de X independantes : paralleles si compile avec OMP=1. */
-        #pragma omp parallel for schedule(static)
         for (int j = 0; j < nc; ++j) {
             double *x = X + (size_t)j * ldx;
             for (int k = kfin; k >= kdeb; --k)
