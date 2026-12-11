@@ -91,13 +91,14 @@ def base(D, k, reference=False):
 # ---------------------------------------------------------------------------
 # Validation croisee
 # ---------------------------------------------------------------------------
-def validationCroisee(ecrivains, reference=False, melanger=None):
-    """Residus de toutes les fenetres de test, pour tous les scripteurs et tous les k.
+def validationCroisee(ecrivains, reference=False, melanger=None, kmax=K_MAX):
+    """Residus de toutes les fenetres de test, pour tous les scripteurs et tous les k <= kmax.
 
     Renvoie une liste de (vrai scripteur, R) avec R[i, k-1, j] = residu de la fenetre j de la
     ligne pour le scripteur i et k vecteurs : tous les k d'un coup grace a une somme cumulee,
     car r_i,k(y) = 1 - sum_{l <= k} (u_l^T y)^2 pour ||y|| = 1.
-    melanger : generateur aleatoire -> etiquettes des lignes permutees (test a l'aveugle)."""
+    melanger : generateur aleatoire -> etiquettes des lignes permutees (test a l'aveugle).
+    kmax est ramene au plus petit nombre de fenetres d'apprentissage (rang maximal de D_i)."""
     noms = list(ecrivains)
     lignes = [(i, j, X) for i, w in enumerate(noms) for j, X in enumerate(ecrivains[w])]
     etiquettes = np.array([i for i, _, _ in lignes])
@@ -106,10 +107,10 @@ def validationCroisee(ecrivains, reference=False, melanger=None):
     plis = np.array([j % PLIS for _, j, _ in lignes])
     sortie = []
     for f in range(PLIS):
-        bases = []
-        for i in range(len(noms)):
-            D = np.hstack([X for (_, _, X), e, p in zip(lignes, etiquettes, plis) if e == i and p != f])
-            bases.append(base(D, K_MAX, reference))
+        Ds = [np.hstack([X for (_, _, X), e, p in zip(lignes, etiquettes, plis) if e == i and p != f])
+              for i in range(len(noms))]
+        kk = min(kmax, min(D.shape[1] for D in Ds))
+        bases = [base(D, kk, reference) for D in Ds]
         for (_, _, Y), e, p in zip(lignes, etiquettes, plis):
             if p == f:
                 sortie.append((e, residus(bases, Y)))
@@ -225,6 +226,38 @@ def figureK(sortie, W):
     return tab
 
 
+def figureKMax(sortie, W):
+    """A7 : comme A3, mais k jusqu'a son maximum (dimension des fenetres, 512) : au-dela du
+    pic, chaque sous-espace approche aussi l'ecriture des autres ; a k = 512, U_k U_k^T = I,
+    tous les residus sont nuls et la decision tombe au niveau du hasard."""
+    kmax = sortie[0][1].shape[1]
+    ks = np.arange(1, kmax + 1)
+    fig, ax = plt.subplots(figsize=(7.2, 4.2))
+    tab = {}
+    for g, c in zip([1, 8, 32, None], COULEURS):
+        acc = np.array([exactitude(*decisions(sortie, k, g), W) for k in ks])
+        tab[g] = acc
+        lib = "ligne entière" if g is None else f"{g} fenêtre{'s' if g > 1 else ''} ≈ {longueurCm(g):.1f} cm"
+        ax.plot(ks, acc, color=c, lw=1.6, label=lib)
+        kb = int(np.nanargmax(acc))
+        ax.plot(ks[kb], acc[kb], "o", ms=6, color=c, mec="white", mew=1.5, zorder=5)
+    ax.axhline(1 / W, color="gray", ls="--", lw=0.8, label="hasard")
+    ax.axvline(K_RETENU, color="gray", ls=":", lw=0.8)
+    ax.text(K_RETENU * 1.08, 0.97, f"k = {K_RETENU} retenu", color="gray", fontsize=8)
+    ax.text(kmax * 0.97, 0.05, f"k = {kmax} : U_k U_kᵀ = I,\nrésidus tous nuls", color="gray",
+            fontsize=8, ha="right")
+    ax.set_xscale("log", base=2)
+    ticks = [t for t in (1, 2, 4, 8, 16, 32, 64, 128, 256, 512) if t <= kmax]
+    ax.set_xticks(ticks, [str(t) for t in ticks])
+    ax.set_xlim(1, kmax)
+    ax.set_xlabel("k (vecteurs singuliers par scripteur, échelle log)"); ax.set_ylabel("exactitude équilibrée")
+    ax.set_ylim(0, 1.02); ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, loc="lower left", ncol=2)
+    ax.set_title(f"A7 – k jusqu'à {kmax} : trop de vecteurs singuliers (point = meilleur k)")
+    fig.tight_layout(); fig.savefig(FIG / "A7_exactitude_k_max.png", dpi=150); plt.close(fig)
+    return tab
+
+
 def figureLongueur(courbes):
     """A4 : exactitude en fonction de la longueur de texte (k = K_RETENU).
     courbes : [(libelle, sortie, nombre de classes)]."""
@@ -323,11 +356,13 @@ if __name__ == "__main__":
         md.append(f"| {w} | {sh[0]}×{sh[1]} | {es:.1e} | {ep:.1e} | {gap:.3f} | {t1:.2f} | {t2:.2f} |")
 
     # Test 1 : texte libre (+ controles)
-    _, sortie = validationCroisee(libre)
+    # k jusqu'a la dimension des fenetres (A7) ; les k <= K_MAX donnent les memes residus qu'avant
+    _, sortie = validationCroisee(libre, kmax=FORME[0] * FORME[1])
     _, sortieRef = validationCroisee(libre, reference=True)
     _, sortieBrut = validationCroisee(charger(normaliser=False)["libre"])
     _, sortieHasard = validationCroisee(libre, melanger=np.random.default_rng(1170))
     tabK = figureK(sortie, W)
+    tabKMax = figureKMax(sortie, W)
     courbes = [("1. texte libre, validation croisée", sortie, W)]
     panneaux = [("texte libre, 8 fenêtres", sortie, 8)]
 
@@ -351,6 +386,17 @@ if __name__ == "__main__":
            "|---|---|---|---|---|"]
     for k in [1, 2, 4, 8, 16, 32, 64]:
         md.append(f"| {k} | " + " | ".join(f"{tabK[g][k - 1]:.3f}" for g in [1, 8, 32, None]) + " |")
+    kmaxA7 = len(tabKMax[None])
+    md += ["", f"## Test 1 bis – k jusqu'à {kmaxA7} (figure A7)\n",
+           "Même validation croisée que le test 1. Au-delà du pic, chaque sous-espace approche aussi l'écriture "
+           f"des autres ; à k = {kmaxA7}, U_k U_kᵀ = I : tous les résidus sont nuls et la décision tombe au hasard.\n",
+           "| k | 1 fenêtre | 8 fenêtres | 32 fenêtres | ligne entière |",
+           "|---|---|---|---|---|"]
+    for k in [1, 4, 16, 64, 128, 256, 384, 500, 511, 512]:
+        if k <= kmaxA7:
+            md.append(f"| {k} | " + " | ".join(f"{tabKMax[g][k - 1]:.3f}" for g in [1, 8, 32, None]) + " |")
+    md.append("| meilleur k | " + " | ".join(
+        f"{int(np.nanargmax(tabKMax[g])) + 1} ({np.nanmax(tabKMax[g]):.3f})" for g in [1, 8, 32, None]) + " |")
     md += ["", f"## Tous les tests selon la longueur de texte (k = {K_RETENU})\n",
            "| longueur (cm) | " + " | ".join(f"{lib} (hasard {100 / n:.0f} %)" for lib, _, n in courbes)
            + " | 1. avec numpy comme SVD |",

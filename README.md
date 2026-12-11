@@ -68,7 +68,7 @@ Chaque commande écrit un tableau dans `resultats/` et ses figures dans `resulta
 |---|---|---|
 | `make validation` | section 4 : erreurs sur toutes les matrices de test et comparaison avec A*A (`validation.md`, figures V2 à V4) | environ 10 s |
 | `make performances` | section 4 : temps jusqu'à n = 1000, comparaison avec numpy et gesvd (`performances.md`, figures P1 à P4) | 2 à 3 min |
-| `make application` | section 5 : tous les tests de l'application (`application.md`, figures A1 à A6) | environ 2 min |
+| `make application` | section 5 : tous les tests de l'application (`application.md`, figures A1 à A7) | environ 2 min |
 | `make bench` | temps de chaque étape, en C uniquement | quelques secondes |
 
 Nos chiffres ont été mesurés sur Linux. Notre code n'utilise qu'un seul cœur, donc on a aussi limité

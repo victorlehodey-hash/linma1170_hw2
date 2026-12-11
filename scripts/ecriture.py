@@ -302,5 +302,6 @@ def pagesApprentissage(dossier):
 
 def pretraiter(chemin, normaliser=True):
     """Page -> (image binaire utilisee, liste des lignes (centre, haut, bas))."""
+    encre = binariser(lirePage(chemin))
     image = normaliserTrait(encre) if normaliser else encre
     return image, lignesDeTexte(encre)
