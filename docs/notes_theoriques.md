@@ -2,7 +2,8 @@
 
 Ces notes justifient chaque choix du code, avec sa source, et interprètent les résultats.
 Elles servent de base aux transparents et à la préparation des questions de l'oral.
-Les chiffres viennent de `resultats/validation.md` et `resultats/performances.md`.
+Les chiffres viennent de `resultats/validation.md`, `resultats/performances.md` et
+`resultats/application.md` (mêmes exécutions que les figures).
 
 ## 0. Vue d'ensemble
 
@@ -15,7 +16,14 @@ B̃ ──(3) QR implicite─▶ U_B^T B̃ V_B = Σ           rotations de Given
 (4) signes, tri, U = Q_B D_L U_B, V = P_B D_R V_B                       src/4svd.c
 ```
 
-Si A est réelle, les étapes 1 et 4 utilisent `src/1householderReel.c` (même algorithme en `double`, §5).
+Si A est réelle, les étapes 1 et 4 utilisent `src/1householderReel.c` (même algorithme en `double`, §5) ;
+à l'étape 2, les phases π_k et χ_k valent alors ±1.
+
+**Contrôle des entrées** (`svd`, en une seule passe sur A) : dimensions et `ld` invalides, ou un
+coefficient NaN ou infini, donnent le code −1 plutôt que des NaN en sortie. La même passe détecte si
+toutes les parties imaginaires sont nulles (chemin réel). La variable globale `svdCheminReel = 0`
+force le chemin complexe : c'est ce qui permet de mesurer le gain du chemin réel à matrice égale.
+Cette passe coûte O(mn), négligeable devant le O(mn²) du reste.
 
 Si m < n, on traite A^* = V Σ U^* (de taille n × m, avec n > m). Dans le code, il suffit d'échanger les
 pointeurs de sortie (U, ldu) ↔ (V, ldv) : aucune copie supplémentaire, puisque A est de toute façon
@@ -80,10 +88,14 @@ boucles). À droite, YG = Y − β (Yv) v^* : on calcule t = Yv colonne par colo
 * π̄_k d_k χ_k = (d̄_k χ̄_k / |d_k|) d_k χ_k = |d_k| |χ_k|² = |d_k| ;
 * π̄_k e_k χ_{k+1} = π̄_k e_k π_k ē_k / |e_k| = |π_k|² |e_k|² / |e_k| = |e_k|.
 
-Comme B = D_L B̃ D_R^*, on obtient A = (Q_B D_L) B̃ (P_B D_R)^*. Coût en O(n), négligeable (0,1 ms pour n = 1000).
+Comme B = D_L B̃ D_R^*, on obtient A = (Q_B D_L) B̃ (P_B D_R)^*. Coût en O(n), négligeable (0,2 ms pour n = 1000, contre 1,7 s pour la bidiagonalisation).
 
 **Conséquence pratique** : toutes les rotations de l'étape 3 sont réelles. On accumule donc U_B et V_B en
-`double` (n × n) et non en `double complex`, ce qui divise environ par 4 le coût de l'accumulation.
+`double` (n × n) et non en `double complex`. Les rotations étant réelles (c, s ∈ R), les appliquer à des
+tableaux complexes coûterait 2 fois plus d'opérations et de mémoire, pas 4 : le facteur 4 ne vaudrait
+que pour des rotations complexes. Face à LAPACK (§8), `zgesvd` applique ces rotations à Q_B et P_B^*
+complexes (m × n et n × n) au lieu de U_B et V_B réelles (n × n) : 2 fois plus d'opérations pour
+m = n, davantage si m > n.
 
 ## 3. Étape 3 – QR implicite de Golub–Kahan
 
@@ -124,8 +136,9 @@ passage est nécessaire.
 **Nombre de pas** : environ 1,5 à 1,7 pas de Golub–Kahan par valeur singulière, décroissant avec n
 (figure P3). Pour une tridiagonale symétrique, la convergence avec décalage de Wilkinson est en
 pratique cubique : quelques pas isolent e_{q−1}. De plus, pendant ces pas, les autres e_k décroissent
-aussi, si bien que les blocs suivants démarrent déjà « préconvergés ». Plafond retenu : 30·n pas au
-total, soit 30 par valeur singulière en moyenne (code de retour 1), 20 fois la valeur observée.
+aussi, si bien que les blocs suivants démarrent déjà « préconvergés ». Plafond retenu : 30·min(m, n) pas
+au total (`PAS_MAX_PAR_VALEUR`), soit 30 par valeur singulière en moyenne (code de retour 1),
+20 fois la valeur observée. Mesure (P3) : 1,71 pas par σ à n = 100, 1,52 à n = 1000.
 
 ## 4. Étape 4 – signes, tri, assemblage
 
@@ -148,7 +161,9 @@ Retenues (les points 1 à 13 s'appuient sur le cours) :
 1. Réflecteurs et rotations jamais formés.
 2. A^*A jamais formé.
 3. U = NULL ou V = NULL : U_B ou V_B ne sont pas alloués, aucune rotation n'est accumulée de ce côté et
-   l'assemblage est sauté. Les valeurs seules coûtent alors l'étape 1 + O(n²).
+   l'assemblage est sauté. Les valeurs seules (U = V = NULL) coûtent alors l'étape 1 + O(n²) :
+   ×2,4 (n = 100) à ×3,7 (n = 1000) plus rapides que la SVD complète. Ce rapport est celui de
+   U = V = NULL ; V = NULL seul n'économise que V_B et l'application de P_B.
 4. Accumulation réelle après l'étape 2.
 5. Tri sur U_B et V_B réels.
 6. Une seule copie de travail W, avec les réflecteurs rangés dans les zones annulées.
@@ -167,10 +182,12 @@ Retenues (les points 1 à 13 s'appuient sur le cours) :
 15. **Chemin réel** : si toutes les parties imaginaires de A sont nulles, les étapes 1 et 4 se font en
     `double` (`src/1householderReel.c`). Une multiplication-addition complexe coûte 4 multiplications et
     4 additions réelles, et un complexe occupe deux fois plus de mémoire. Gain mesuré sur la SVD complète :
-    ≈ ×2 (bidiagonalisation ≈ ×2, assemblage ≈ ×1,7). L'accumulation des rotations (étape 3), réelle dans les deux cas,
+    ×2,0 à ×2,4 selon n (×2,2 à n = 1000) ; bidiagonalisation ≈ ×2, assemblage ≈ ×1,7. L'accumulation des rotations (étape 3), réelle dans les deux cas,
     ne change pas et devient la plus grande part du temps. Les matrices de l'application sont réelles.
 
-Effet des points 9 à 11 (n = 1000, même machine, même compilateur, meilleur de 3) : avec gcc 13, la
+Effet des points 9 à 11 (n = 1000, meilleur de 3, même machine et même compilateur pour chaque
+comparaison avec/sans ; mesures séparées du tableau de `performances.md`, dont les temps absolus
+diffèrent : seuls les **rapports** sont à retenir) : avec gcc 13, la
 SVD complète prend 4,6 s avec ces optimisations et 5,7 s sans (×1,2), les valeurs seules 1,4 s contre
 1,8 s (×1,25), et 3,2 s / 0,9 s avec `NATIVE=1`. Avec gcc 11, qui vectorise mal le produit complexe C99,
 l'écart est bien plus grand : 4,9 s contre 12,8 s (×2,6) et 1,35 s contre 5,3 s (×3,9).
@@ -187,7 +204,10 @@ déjà dans le cache L3.
 
 ## 6. Validation (section 4) – interprétation
 
-Voir `resultats/validation.md` et les figures V2–V4.
+Voir `resultats/validation.md` et les figures V2–V4. Couverture : 13 familles de matrices (16 cas du
+tableau V1 : aléatoires réelles et complexes, m > n, m < n, m ≫ n, m ≪ n, une ligne, une colonne,
+σ géométriques jusqu'à κ = 10¹⁴, σ multiples, rang déficient, matrice nulle, exemple §3.1), plus
+51 tests unitaires des étapes (`make test`, tous passent).
 
 * **Ordre de grandeur ε.** L'algorithme n'utilise que des transformations unitaires (réflecteurs,
   rotations, phases), qui sont stables au sens inverse. Les (U, Σ, V) calculés sont la SVD exacte
@@ -204,7 +224,7 @@ Voir `resultats/validation.md` et les figures V2–V4.
   avec moins de rotations accumulées.
 * **Vecteurs singuliers non comparés coefficient par coefficient** : ils ne sont définis qu'à une phase
   près (u_k, v_k) → (e^{iθ}u_k, e^{iθ}v_k), ou à un sous-espace près pour une σ multiple. Pour les σ
-  multiples, on compare donc les projecteurs U_I U_I^* aux projecteurs exacts : écart 2,2e-15.
+  multiples, on compare donc les projecteurs U_I U_I^* aux projecteurs exacts : écart 2,3e-15.
 * **Rang déficient et matrice nulle** : σ ≈ ε σ_1 (ou 0) là où l'on attend 0 ; résidu absolu pour A = 0.
 * **κ jusqu'à 10¹⁴** : l'erreur max |Δσ|/σ_1 reste ≈ 10⁻¹⁵. En revanche, l'erreur **relative** sur
   σ_min croît comme ε κ (V3, pointillés). C'est la limite de toute méthode stable au sens inverse :
@@ -217,7 +237,7 @@ Former A^*A introduit une erreur d'ordre ε‖A‖², d'où une erreur ε σ_1²
 relative ε κ² sur σ_min (au lieu de ε κ).
 
 * V3 : la courbe A^*A suit ε κ² et perd tout (erreur relative 1) dès κ ≈ 1/√ε ≈ 7·10⁷. À κ = 10⁸, elle
-  est déjà à 2,5·10⁻², contre ≈ 10⁻¹⁰ pour notre SVD.
+  est déjà à 2,5·10⁻², contre 1,7·10⁻¹⁰ pour notre SVD.
 * V4 (κ = 10¹⁴) : nos erreurs absolues restent sous ε σ_1 pour tous les σ_k, alors que celles de A^*A
   suivent ε σ_1²/σ_k. Sous σ = √ε σ_1 ≈ 10⁻⁸, A^*A ne renvoie plus que du bruit d'ordre 10⁻⁸.
 * Exemple de l'énoncé (δ = 10⁻⁹) : notre SVD donne σ_2 = 1,000000·10⁻⁹ ; A^*A donne σ_2 = 0.
@@ -229,14 +249,17 @@ relative ε κ² sur σ_min (au lieu de ε κ).
 * **Valeurs seules ou SVD complète** : prédiction (10,7 + 16 + ≈ 9)/10,7 ≈ 3,3, mesure 3,0–3,7 à n = 600–1000.
   Les ≈ 9n³ flops réels du QR avec vecteurs correspondent à ≈ 1,5n pas × n/2 rotations par pas × 2
   matrices × 6n flops.
-* **Partie la plus coûteuse** (P2) : l'assemblage de U et V (≈ 45 %), puis la bidiagonalisation
-  (≈ 30 %), puis l'accumulation des rotations (≈ 25 %). Sans vecteurs, la bidiagonalisation
+* **Partie la plus coûteuse** (P2) : l'assemblage de U et V (43–46 % pour n ≥ 600), puis la
+  bidiagonalisation (≈ 30 %), puis l'accumulation des rotations (≈ 27 %). Sans vecteurs, la bidiagonalisation
   représente 97 % du temps.
-* **Comparaison à LAPACK, à algorithme égal** (1 cœur) : `zgesvd` utilise, comme nous, l'itération QR de
-  Golub–Kahan sur la bidiagonale. Nous sommes 1,5 à 2,2 fois plus rapides que lui (5,8 s contre 12,7 s à
+* **Comparaison à LAPACK, à algorithme comparable** (1 cœur) : `zgesvd` suit le même schéma que nous
+  (bidiagonalisation de Householder, puis itération QR implicite sur la bidiagonale), avec deux
+  différences : sa bidiagonalisation est par blocs (`zgebrd`), et son QR (`zbdsqr`) ajoute des pas sans
+  décalage de Demmel–Kahan et des critères de convergence relatifs. Dire « le même type
+  d'algorithme », pas « exactement le même ». Nous sommes 1,5 à 2,2 fois plus rapides que lui (5,8 s contre 12,7 s à
   n = 1000). Raison principale : nous accumulons les rotations dans U_B et V_B réels (n × n), puis
   appliquons Q_B et P_B une seule fois, alors que `zgesvd` forme Q_B et P_B puis applique chaque rotation
-  à des vecteurs complexes.
+  (réelle) à des vecteurs complexes de longueur m pour U, au lieu de vecteurs réels de longueur n.
 * **Comparaison à `numpy.linalg.svd`** (`zgesdd`, 1 cœur) : nous sommes 3,6 à 4,4 fois plus lents pour
   n ≥ 600 (≈ 2,5 fois avec `NATIVE=1`). Deux différences d'algorithme l'expliquent : `zgesdd` calcule les
   vecteurs de la bidiagonale par divide-and-conquer (bien moins d'opérations que l'accumulation de
@@ -267,7 +290,17 @@ relative ε κ² sur σ_min (au lieu de ε κ).
    former Q_B (question 5 du thème « Algorithme QR »).
 8. **Pourquoi la précision des vecteurs singuliers dépend-elle de l'écart entre σ ?** Pour une σ multiple
    ou très proche d'une autre, seul le sous-espace est bien conditionné. C'est pourquoi on compare des
-   projecteurs, et non des vecteurs.
+   projecteurs, et non des vecteurs. Ordre de grandeur : une perturbation E fait tourner le sous-espace
+   singulier de dimension k d'un angle de l'ordre de ‖E‖/(σ_k − σ_{k+1}) (théorème de Wedin, analogue
+   de Davis–Kahan pour les valeurs propres).
+9. **Pourquoi plus rapides que `gesvd` mais plus lents que `gesdd` ?** Face à `gesvd` (même type
+   d'algorithme), nos rotations agissent sur des matrices réelles n × n et non sur des vecteurs complexes
+   de longueur m. `gesdd` utilise un autre algorithme (divide-and-conquer sur la bidiagonale) et des
+   opérations par blocs de niveau 3 : la différence est de méthode, pas d'implémentation (§8).
+10. **Combien coûtent les valeurs seules, et pourquoi ?** Étape 1 + O(n²) : aucune rotation
+   accumulée, pas d'assemblage. Mesure : ×2,4 à ×3,7 plus rapides que la SVD complète (§5, point 3).
+11. **Pourquoi ≈ 1,5 pas par valeur singulière ?** Décalage de Wilkinson : convergence en pratique
+   cubique de e_{q−1}, et les autres e_k diminuent pendant ces pas, d'où 1,71 → 1,52 quand n croît (§3).
 
 ## 10. Application – qui a écrit ? (énoncé §5)
 
@@ -333,7 +366,7 @@ retenu d'après A3 : le plateau est large (8 à 32 donnent des résultats proche
   ligne de test d'étiquette (mélangée) L est retirée de la classe L, qui contient donc un peu moins
   d'écriture du vrai scripteur de cette ligne que les autres classes, et gagne un peu moins souvent.
 * **Notre SVD et numpy donnent les mêmes décisions sur 100 % des fenêtres**, avec un écart sur σ de
-  1–2·10⁻¹⁵ σ_1 et un écart entre projecteurs de 10⁻¹³.
+  8·10⁻¹⁶ à 1,3·10⁻¹⁵ σ_1 et un écart entre projecteurs P_k (k = 16) de 1,7·10⁻¹⁴ à 1,0·10⁻¹³.
 
 **Interprétation et limites.**
 * *Biais d'acquisition.* Contrôle « encre brute » (épaisseur du stylo conservée) : 62 % contre 61 % à
@@ -351,8 +384,15 @@ retenu d'après A3 : le plateau est large (8 à 32 donnent des résultats proche
   le sont beaucoup moins. Les erreurs d'arrondi (10⁻¹⁵) sont négligeables devant l'échantillonnage :
   changer de lignes d'apprentissage change bien plus U_{i,k}, d'où la courbe A3 bruitée et plate au-delà
   de k ≈ 8.
+* *Sensibilité au bruit* (énoncé §5, point 4). Deux sources. (a) Bruit sur la fenêtre testée y :
+  r_i(y) = ‖(I − P_i)y‖² varie peu avec y, |r_i(y) − r_i(y′)| ≤ 2‖y − y′‖ pour ‖y‖, ‖y′‖ ≤ 1, et la décision
+  moyenne sur un segment lisse ce bruit (61 % pour une fenêtre, 92 % pour une ligne). (b) Bruit sur les
+  données d'apprentissage : il fait tourner le sous-espace d'un angle de l'ordre de ‖E‖/(σ_k − σ_{k+1}),
+  potentiellement grand ici puisque l'écart relatif n'est que de 0,5 à 3 % (voir *Conditionnement*), mais la décision dépend peu du sous-espace exact (plateau k = 8 à 32).
+  Mesure directe : test 3 (autre texte, autre jour, autre scan) à 76 % par ligne, et contrôle encre
+  brute identique au trait normalisé.
 * *Coût.* Une SVD de 512 × 1500 (V non demandé) prend ≈ 0,35 s avec notre code, contre ≈ 0,3 s avec
-  numpy. Le coût est en
+  numpy (0,28–0,39 s contre 0,20–0,31 s selon le scripteur). Le coût est en
   O(512² N_i) par personne, une fois pour toutes ; une décision ne coûte que 512 k opérations par
   fenêtre.
 * *Données.* Une ou deux pages par personne. On ne mesure pas la résistance à une imitation volontaire.
